@@ -71,5 +71,8 @@
     "react-refresh": "^0.18.0",
     "typescript": "~5.9.2"
   },
+  "overrides": {
+    "tar": ">=7.5.19"
+  },
   "private": true
 }
