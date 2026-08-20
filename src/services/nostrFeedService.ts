@@ -280,6 +280,40 @@ function buildNoteFilter(
   return { ...base, '#t': [tag] };
 }
 
+export type NostrScannedProfile = {
+  pubkey: string;
+  name: string;
+  nip05?: string;
+  avatarUrl?: string;
+  verified: boolean;
+};
+
+/** Perfil (kind 0) de una sola pubkey — usado tras escanear un QR de contacto. */
+export async function fetchNostrProfileByPubkey(
+  pool: SimplePool,
+  relays: string[],
+  pubkey: string
+): Promise<NostrScannedProfile> {
+  try {
+    const profEvents = await pool.querySync(relays, {
+      kinds: [0],
+      authors: [pubkey],
+      limit: 1,
+    });
+    const latest = profEvents.sort((a, b) => b.created_at - a.created_at)[0];
+    const p = latest ? parseProfile(latest) : {};
+    return {
+      pubkey,
+      name: displayName(pubkey, p),
+      nip05: p.nip05,
+      avatarUrl: p.picture,
+      verified: Boolean(p.nip05 && p.nip05.includes('@')),
+    };
+  } catch {
+    return { pubkey, name: displayName(pubkey, {}), verified: false };
+  }
+}
+
 export async function fetchNostrFeed(
   pool: SimplePool,
   relays: string[],

@@ -5,6 +5,7 @@ const KEYS = {
   HASHTAG: '@link4deal/nostr_feed_hashtag',
   PROFILE: '@link4deal/nostr_local_profile',
   FEED_MODE: '@link4deal/nostr_feed_mode',
+  SAVED_POSTS: '@link4deal/nostr_saved_posts',
 } as const;
 
 export type NostrFeedMode = 'latest' | 'following' | 'hashtag';
@@ -93,6 +94,25 @@ export async function removeNostrFollowing(pubkeyHex: string): Promise<void> {
   const pk = pubkeyHex.toLowerCase();
   const cur = await getNostrFollowing();
   await setNostrFollowing(cur.filter((p) => p !== pk));
+}
+
+export async function getSavedNostrPostIds(): Promise<string[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.SAVED_POSTS);
+    if (!raw) return [];
+    const j = JSON.parse(raw) as unknown;
+    return Array.isArray(j) ? j.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function setSavedNostrPostIds(ids: string[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.SAVED_POSTS, JSON.stringify([...new Set(ids)]));
+  } catch {
+    // ignore
+  }
 }
 
 export async function getNostrLocalProfile(): Promise<NostrLocalProfile> {

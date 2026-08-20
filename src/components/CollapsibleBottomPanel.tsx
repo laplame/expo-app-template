@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ImageBackground,
   StyleSheet,
@@ -6,6 +6,13 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import Animated, {
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 type Props = {
   visible: boolean;
@@ -17,6 +24,10 @@ type Props = {
   children: React.ReactNode;
 };
 
+const ENTER_MS = 260;
+const EXIT_MS = 200;
+const RISE_PX = 22;
+
 export default function CollapsibleBottomPanel({
   visible,
   bottom,
@@ -25,24 +36,53 @@ export default function CollapsibleBottomPanel({
   style,
   children,
 }: Props) {
-  if (!visible) return null;
+  const [mounted, setMounted] = useState(visible);
+  const progress = useSharedValue(visible ? 1 : 0);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      progress.value = withTiming(1, {
+        duration: ENTER_MS,
+        easing: Easing.out(Easing.cubic),
+      });
+    } else if (mounted) {
+      progress.value = withTiming(
+        0,
+        { duration: EXIT_MS, easing: Easing.in(Easing.cubic) },
+        (finished) => {
+          if (finished) runOnJS(setMounted)(false);
+        }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ translateY: (1 - progress.value) * RISE_PX }],
+  }));
+
+  if (!mounted) return null;
 
   return (
-    <ImageBackground
-      source={{ uri: backgroundUri }}
-      style={[styles.shell, { bottom }, style]}
-      resizeMode="cover"
-      imageStyle={styles.image}
-    >
-      <View
-        style={[
-          styles.overlay,
-          { backgroundColor: `rgba(0,0,0,${overlayOpacity})` },
-        ]}
+    <Animated.View style={[styles.shell, { bottom }, style, animatedStyle]}>
+      <ImageBackground
+        source={{ uri: backgroundUri }}
+        style={styles.bg}
+        resizeMode="cover"
+        imageStyle={styles.image}
       >
-        {children}
-      </View>
-    </ImageBackground>
+        <View
+          style={[
+            styles.overlay,
+            { backgroundColor: `rgba(0,0,0,${overlayOpacity})` },
+          ]}
+        >
+          {children}
+        </View>
+      </ImageBackground>
+    </Animated.View>
   );
 }
 
@@ -56,6 +96,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255,255,255,0.12)',
   },
+  bg: { width: '100%' },
   image: {
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,

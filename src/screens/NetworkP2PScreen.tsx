@@ -5,7 +5,9 @@ import {
   Dimensions,
   FlatList,
   Image,
+  ImageBackground,
   type ImageStyle,
+  InteractionManager,
   Linking,
   Modal,
   Pressable,
@@ -17,13 +19,21 @@ import {
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import QRCode from 'react-native-qrcode-svg';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DrawerActions, useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { SimplePool, finalizeEvent, getPublicKey, nip05, nip25 } from 'nostr-tools';
+import { SimplePool, finalizeEvent, getPublicKey, nip05, nip18, nip25 } from 'nostr-tools';
 import { useSettings } from '../context/SettingsContext';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import type { RootStackParamList } from '../navigation/AppNavigator';
@@ -36,6 +46,7 @@ import {
 } from '../services/nostrFeedCache';
 import {
   fetchNostrFeed,
+  fetchNostrProfileByPubkey,
   filterDisplayableNostrFeedItems,
   filterSeedByHashtag,
   mergeFeedWithSeed,
@@ -52,10 +63,12 @@ import {
   getNostrFollowing,
   getNostrHashtag,
   getNostrLocalProfile,
+  getSavedNostrPostIds,
   removeNostrFollowing,
   setNostrFeedMode,
   setNostrHashtag,
   setNostrLocalProfile,
+  setSavedNostrPostIds,
   type NostrFeedMode,
   type NostrLocalProfile,
 } from '../services/nostrSocialStorage';
@@ -156,66 +169,242 @@ function feedTitle(
   return h ? `${t.feedHeadHashtag} #${h}` : t.filterHashtag;
 }
 
+const POST_TRUNCATE_CHARS = 280;
+
 function NostrContentText({
   content,
   bodyStyle,
   accentColor,
+  mutedColor,
+  readMoreLabel,
+  readLessLabel,
 }: {
   content: string;
   bodyStyle: object;
   accentColor: string;
+  mutedColor: string;
+  readMoreLabel: string;
+  readLessLabel: string;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const isLong = content.length > POST_TRUNCATE_CHARS;
+  const shown =
+    isLong && !expanded
+      ? `${content.slice(0, POST_TRUNCATE_CHARS).trimEnd()}…`
+      : content;
+
   const segments = useMemo(() => {
     const parts: { text: string; type: 'text' | 'url' | 'hashtag' }[] = [];
     const combinedRe = /https?:\/\/[^\s<>"']+|#[\wÀ-ɏḀ-ỿ]{1,64}/g;
     let last = 0;
     let m: RegExpExecArray | null;
-    while ((m = combinedRe.exec(content)) !== null) {
+    while ((m = combinedRe.exec(shown)) !== null) {
       if (m.index > last) {
-        parts.push({ text: content.slice(last, m.index), type: 'text' });
+        parts.push({ text: shown.slice(last, m.index), type: 'text' });
       }
       const val = m[0];
       parts.push({ text: val, type: val.startsWith('http') ? 'url' : 'hashtag' });
       last = m.index + val.length;
     }
-    if (last < content.length) {
-      parts.push({ text: content.slice(last), type: 'text' });
+    if (last < shown.length) {
+      parts.push({ text: shown.slice(last), type: 'text' });
     }
     return parts;
-  }, [content]);
+  }, [shown]);
 
   return (
-    <Text style={bodyStyle}>
-      {segments.map((seg, i) => {
-        if (seg.type === 'url') {
-          return (
-            <Text
-              key={i}
-              style={{ color: accentColor, textDecorationLine: 'underline' }}
-              onPress={() => Linking.openURL(seg.text).catch(() => {})}
-              numberOfLines={1}
-            >
-              {seg.text.length > 60 ? `${seg.text.slice(0, 57)}…` : seg.text}
-            </Text>
-          );
-        }
-        if (seg.type === 'hashtag') {
-          return (
-            <Text key={i} style={{ color: accentColor, fontWeight: '600' }}>
-              {seg.text}
-            </Text>
-          );
-        }
-        return <Text key={i}>{seg.text}</Text>;
-      })}
-    </Text>
+    <View>
+      <Text style={bodyStyle}>
+        {segments.map((seg, i) => {
+          if (seg.type === 'url') {
+            return (
+              <Text
+                key={i}
+                style={{ color: accentColor, textDecorationLine: 'underline' }}
+                onPress={() => Linking.openURL(seg.text).catch(() => {})}
+                numberOfLines={1}
+              >
+                {seg.text.length > 60 ? `${seg.text.slice(0, 57)}…` : seg.text}
+              </Text>
+            );
+          }
+          if (seg.type === 'hashtag') {
+            return (
+              <Text key={i} style={{ color: accentColor, fontWeight: '600' }}>
+                {seg.text}
+              </Text>
+            );
+          }
+          return <Text key={i}>{seg.text}</Text>;
+        })}
+      </Text>
+      {isLong ? (
+        <Pressable onPress={() => setExpanded((v) => !v)} hitSlop={6}>
+          <Text style={{ color: mutedColor, fontSize: 13, fontWeight: '700', marginTop: 4 }}>
+            {expanded ? readLessLabel : readMoreLabel}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function LikeButton({
+  liked,
+  loading,
+  likes,
+  baseStyle,
+  accentColor,
+  onPress,
+}: {
+  liked: boolean;
+  loading: boolean;
+  likes: number;
+  baseStyle: object;
+  accentColor: string;
+  onPress: () => void;
+}) {
+  const scale = useSharedValue(1);
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  const handlePress = () => {
+    scale.value = withSequence(
+      withTiming(1.4, { duration: 100, easing: Easing.out(Easing.quad) }),
+      withSpring(1, { damping: 8, stiffness: 260 })
+    );
+    onPress();
+  };
+
+  return (
+    <Pressable onPress={handlePress} disabled={loading} hitSlop={10}>
+      <Animated.Text
+        style={[baseStyle, liked && { color: accentColor }, animatedStyle]}
+      >
+        {loading ? '…' : liked ? '♥' : '♡'} {likes}
+      </Animated.Text>
+    </Pressable>
+  );
+}
+
+function RepostButton({
+  reposted,
+  loading,
+  reposts,
+  baseStyle,
+  accentColor,
+  onPress,
+}: {
+  reposted: boolean;
+  loading: boolean;
+  reposts: number;
+  baseStyle: object;
+  accentColor: string;
+  onPress: () => void;
+}) {
+  const rotation = useSharedValue(0);
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  const handlePress = () => {
+    rotation.value = withTiming(rotation.value + 360, {
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+    });
+    onPress();
+  };
+
+  return (
+    <Pressable onPress={handlePress} disabled={loading} hitSlop={10}>
+      <Animated.Text
+        style={[baseStyle, reposted && { color: accentColor }, animatedStyle]}
+      >
+        {loading ? '…' : '↻'} {reposts}
+      </Animated.Text>
+    </Pressable>
+  );
+}
+
+function SaveButton({
+  saved,
+  baseStyle,
+  accentColor,
+  onPress,
+}: {
+  saved: boolean;
+  baseStyle: object;
+  accentColor: string;
+  onPress: () => void;
+}) {
+  const scale = useSharedValue(1);
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  const handlePress = () => {
+    scale.value = withSequence(
+      withTiming(1.3, { duration: 90, easing: Easing.out(Easing.quad) }),
+      withSpring(1, { damping: 9, stiffness: 260 })
+    );
+    onPress();
+  };
+
+  return (
+    <Pressable onPress={handlePress} hitSlop={10}>
+      <Animated.Text
+        style={[baseStyle, saved && { color: accentColor }, animatedStyle]}
+      >
+        {saved ? '★' : '☆'}
+      </Animated.Text>
+    </Pressable>
+  );
+}
+
+function ThemeToggleButton({
+  isDark,
+  color,
+  accessibilityLabel,
+  onPress,
+}: {
+  isDark: boolean;
+  color: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
+  const rotation = useSharedValue(0);
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  const handlePress = () => {
+    rotation.value = withTiming(rotation.value + 180, {
+      duration: 320,
+      easing: Easing.out(Easing.cubic),
+    });
+    onPress();
+  };
+
+  return (
+    <Pressable
+      onPress={handlePress}
+      style={{ padding: 8 }}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+    >
+      <Animated.Text style={[{ color, fontSize: 19 }, animatedStyle]}>
+        {isDark ? '☀' : '☾'}
+      </Animated.Text>
+    </Pressable>
   );
 }
 
 export default function NetworkP2PScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
-  const { language, appTheme, appBackgroundUri } = useSettings();
+  const { language, appTheme, appBackgroundUri, setAppTheme } = useSettings();
   const { revealWalletAddresses } = useVerificationAccess();
   const t = useMemo(() => getNetworkP2PStrings(language), [language]);
   const palette = useMemo(() => getSocialLayerColors(appTheme), [appTheme]);
@@ -239,6 +428,10 @@ export default function NetworkP2PScreen() {
   const [composeMedia, setComposeMedia] = useState<ComposeDraftMedia[]>([]);
   const [posting, setPosting] = useState(false);
   const [reactingId, setReactingId] = useState<string | null>(null);
+  const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+  const [repostingId, setRepostingId] = useState<string | null>(null);
+  const [repostedIds, setRepostedIds] = useState<Set<string>>(new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -284,11 +477,14 @@ export default function NetworkP2PScreen() {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      getNostrLinkedDisplayName().then((n) => {
-        if (!cancelled) setLinkedDisplayName(n);
+      const task = InteractionManager.runAfterInteractions(() => {
+        getNostrLinkedDisplayName().then((n) => {
+          if (!cancelled) setLinkedDisplayName(n);
+        });
       });
       return () => {
         cancelled = true;
+        task.cancel();
       };
     }, [])
   );
@@ -302,9 +498,10 @@ export default function NetworkP2PScreen() {
     };
   }, []);
 
+  /** Deriva la identidad Nostr fuera de la animación de transición para que abrir la pantalla no genere jank. */
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const task = InteractionManager.runAfterInteractions(async () => {
       try {
         const sk = await getOrCreateNostrSecretKey();
         if (!cancelled) {
@@ -318,21 +515,26 @@ export default function NetworkP2PScreen() {
           setPubHex('');
         }
       }
-    })();
+    });
     return () => {
       cancelled = true;
+      task.cancel();
     };
   }, []);
 
+  /** Igual: prefs + caché en segundo plano, después de que termine la transición de navegación. */
   useEffect(() => {
-    (async () => {
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(async () => {
       try {
-        const [mode, fl, tag, prof] = await Promise.all([
+        const [mode, fl, tag, prof, saved] = await Promise.all([
           getNostrFeedMode(),
           getNostrFollowing(),
           getNostrHashtag(),
           getNostrLocalProfile(),
+          getSavedNostrPostIds(),
         ]);
+        if (cancelled) return;
         setFeedMode(mode);
         setFollowing(fl);
         setHashtagState(tag);
@@ -340,6 +542,7 @@ export default function NetworkP2PScreen() {
         setSearchTagInput(tag);
         setLocalProfile(prof);
         setProfileDraft(prof);
+        setSavedIds(new Set(saved));
         const cacheKey = buildNostrFeedCacheKey(mode, fl, tag);
         const [cached, session] = await Promise.all([
           getNostrFeedCache(cacheKey),
@@ -350,9 +553,13 @@ export default function NetworkP2PScreen() {
           pendingScrollRestoreRef.current = session.scrollOffset;
         }
       } finally {
-        setNostrSocialPrefsReady(true);
+        if (!cancelled) setNostrSocialPrefsReady(true);
       }
-    })();
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
   }, []);
 
   useEffect(() => {
@@ -444,8 +651,14 @@ export default function NetworkP2PScreen() {
     [feedMode, following, hashtagState, nostrSocialPrefsReady]
   );
 
+  /** Igual que el resto del bootstrap: la consulta a los relays (WebSocket) espera a que
+   * termine la transición de navegación/animación, para que entrar a Social Layer no se
+   * sienta trabado mientras arranca la carga del feed. */
   useEffect(() => {
-    loadFeed();
+    const task = InteractionManager.runAfterInteractions(() => {
+      loadFeed();
+    });
+    return () => task.cancel();
   }, [loadFeed]);
 
   useEffect(() => {
@@ -615,6 +828,7 @@ export default function NetworkP2PScreen() {
         return;
       }
       setReactingId(item.id);
+      setLikedIds((prev) => new Set(prev).add(item.id));
       try {
         const ev = nip25.finishReactionEvent(
           { created_at: Math.floor(Date.now() / 1000) },
@@ -624,6 +838,11 @@ export default function NetworkP2PScreen() {
         await pool.publish(DEFAULT_NOSTR_RELAYS, ev);
         await loadFeed();
       } catch {
+        setLikedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
         Alert.alert('', t.reactionFail);
       } finally {
         setReactingId(null);
@@ -631,6 +850,49 @@ export default function NetworkP2PScreen() {
     },
     [loadFeed, t.reactionFail, t.reactionNeedsRelay]
   );
+
+  const sendRepost = useCallback(
+    async (item: NostrFeedItem) => {
+      const pool = poolRef.current;
+      const sk = skRef.current;
+      if (!item.sourceEvent || !pool || !sk) {
+        Alert.alert('', t.reactionNeedsRelay);
+        return;
+      }
+      setRepostingId(item.id);
+      setRepostedIds((prev) => new Set(prev).add(item.id));
+      try {
+        const ev = nip18.finishRepostEvent(
+          { created_at: Math.floor(Date.now() / 1000) },
+          item.sourceEvent,
+          DEFAULT_NOSTR_RELAYS[0] ?? '',
+          sk
+        );
+        await pool.publish(DEFAULT_NOSTR_RELAYS, ev);
+        await loadFeed();
+      } catch {
+        setRepostedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+        Alert.alert('', t.repostFail);
+      } finally {
+        setRepostingId(null);
+      }
+    },
+    [loadFeed, t.reactionNeedsRelay, t.repostFail]
+  );
+
+  const toggleSave = useCallback((id: string) => {
+    setSavedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      void setSavedNostrPostIds([...next]);
+      return next;
+    });
+  }, []);
 
   const publishProfile = useCallback(async () => {
     const pool = poolRef.current;
@@ -695,16 +957,36 @@ export default function NetworkP2PScreen() {
     [t.copied]
   );
 
-  const handleFriendFromQr = useCallback(
-    async (pk: string) => {
-      const before = await getNostrFollowing();
-      const had = before.includes(pk);
-      await addNostrFollowing(pk);
-      setFollowing(await getNostrFollowing());
-      Alert.alert('', had ? t.nostrScanAlready : t.nostrScanAdded);
-    },
-    [t.nostrScanAdded, t.nostrScanAlready]
-  );
+  const handleFriendFromQr = useCallback((pk: string) => {
+    const placeholderId = `scan-${pk}`;
+    setViewedAuthor({
+      id: placeholderId,
+      pubkey: pk,
+      createdAt: 0,
+      content: '',
+      kind: 0,
+      imageUrls: [],
+      likes: 0,
+      reposts: 0,
+      name: `${pk.slice(0, 6)}…${pk.slice(-4)}`,
+      verified: false,
+    });
+    const pool = poolRef.current;
+    if (!pool) return;
+    fetchNostrProfileByPubkey(pool, DEFAULT_NOSTR_RELAYS, pk).then((profile) => {
+      setViewedAuthor((prev) =>
+        prev && prev.id === placeholderId
+          ? {
+              ...prev,
+              name: profile.name,
+              nip05: profile.nip05,
+              avatarUrl: profile.avatarUrl,
+              verified: profile.verified,
+            }
+          : prev
+      );
+    });
+  }, []);
 
   const applyMode = async (mode: NostrFeedMode) => {
     setFeedMode(mode);
@@ -757,6 +1039,17 @@ export default function NetworkP2PScreen() {
 
   const bottomPad = 56 + Math.max(insets.bottom, 8);
   const headerTitle = feedTitle(feedMode, hashtagState, t);
+  const tabIndicatorProgress = useSharedValue(feedMode === 'following' ? 1 : 0);
+  useEffect(() => {
+    if (feedMode === 'hashtag') return;
+    tabIndicatorProgress.value = withTiming(feedMode === 'following' ? 1 : 0, {
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [feedMode, tabIndicatorProgress]);
+  const tabIndicatorStyle = useAnimatedStyle(() => ({
+    left: `${tabIndicatorProgress.value * 50}%`,
+  }));
   const displayNickname = useMemo(() => {
     const nick = localProfile.displayName.trim();
     if (nick) return nick;
@@ -866,6 +1159,9 @@ export default function NetworkP2PScreen() {
               content={item.content}
               bodyStyle={styles.body}
               accentColor={palette.accent}
+              mutedColor={palette.muted}
+              readMoreLabel={t.readMore}
+              readLessLabel={t.readLess}
             />
             {item.imageUrls.map((uri) => (
               <FeedNoteImage
@@ -904,25 +1200,48 @@ export default function NetworkP2PScreen() {
               <Pressable onPress={openWalletSheet} hitSlop={12}>
                 <Text style={styles.actionIcon}>⚡</Text>
               </Pressable>
-              <Pressable
+              <LikeButton
+                liked={likedIds.has(item.id)}
+                loading={reactingId === item.id}
+                likes={item.likes}
+                baseStyle={styles.actionIcon}
+                accentColor={palette.accent}
                 onPress={() => sendLike(item)}
-                disabled={reactingId === item.id}
-                hitSlop={10}
-              >
-                <Text style={styles.actionIcon}>
-                  {reactingId === item.id ? '…' : '♡'} {item.likes}
-                </Text>
-              </Pressable>
-              <Text style={styles.actionIcon}>
-                ↻ {item.reposts}
-              </Text>
-              <Text style={styles.actionIcon}>☆</Text>
+              />
+              <RepostButton
+                reposted={repostedIds.has(item.id)}
+                loading={repostingId === item.id}
+                reposts={item.reposts}
+                baseStyle={styles.actionIcon}
+                accentColor={palette.accent}
+                onPress={() => sendRepost(item)}
+              />
+              <SaveButton
+                saved={savedIds.has(item.id)}
+                baseStyle={styles.actionIcon}
+                accentColor={palette.accent}
+                onPress={() => toggleSave(item.id)}
+              />
             </View>
           </View>
         </View>
       </View>
     ),
-    [openWalletSheet, reactingId, sendLike, t.now, t.feedImageA11y, t.videoOpen]
+    [
+      openWalletSheet,
+      reactingId,
+      likedIds,
+      repostingId,
+      repostedIds,
+      savedIds,
+      palette.accent,
+      sendLike,
+      sendRepost,
+      toggleSave,
+      t.now,
+      t.feedImageA11y,
+      t.videoOpen,
+    ]
   );
 
   return (
@@ -952,6 +1271,51 @@ export default function NetworkP2PScreen() {
         <Pressable style={styles.searchBtn} onPress={() => setSearchOpen(true)}>
           <Text style={styles.searchIcon}>⌕</Text>
         </Pressable>
+        <ThemeToggleButton
+          isDark={themeDef.isDark}
+          color={palette.text}
+          accessibilityLabel={themeDef.isDark ? t.themeToggleToLight : t.themeToggleToDark}
+          onPress={() => setAppTheme(themeDef.isDark ? 'light' : 'dark')}
+        />
+      </View>
+
+      <View style={styles.feedTabsRow}>
+        <Pressable
+          style={styles.feedTabBtn}
+          onPress={() => applyMode('latest')}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: feedMode === 'latest' }}
+        >
+          <Text
+            style={[
+              styles.feedTabText,
+              feedMode === 'latest' && styles.feedTabTextActive,
+            ]}
+          >
+            {t.fypTab}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={styles.feedTabBtn}
+          onPress={() => applyMode('following')}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: feedMode === 'following' }}
+        >
+          <Text
+            style={[
+              styles.feedTabText,
+              feedMode === 'following' && styles.feedTabTextActive,
+            ]}
+          >
+            {t.filterFollowing}
+          </Text>
+        </Pressable>
+        {feedMode !== 'hashtag' ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.feedTabIndicator, tabIndicatorStyle, { backgroundColor: palette.accent }]}
+          />
+        ) : null}
       </View>
 
       <View style={styles.nostrBar}>
@@ -972,7 +1336,7 @@ export default function NetworkP2PScreen() {
         data={items}
         keyExtractor={(it) => it.id}
         renderItem={renderPost}
-        extraData={[items, reactingId]}
+        extraData={[items, reactingId, likedIds, repostingId, repostedIds, savedIds]}
         onScroll={(e) => {
           scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
           if (scrollSaveTimerRef.current) clearTimeout(scrollSaveTimerRef.current);
@@ -1671,33 +2035,84 @@ export default function NetworkP2PScreen() {
         </View>
       </Modal>
 
-      <Modal visible={myQrOpen} transparent animationType="fade">
-        <Pressable style={styles.myQrBackdrop} onPress={() => setMyQrOpen(false)}>
+      <Modal
+        visible={myQrOpen}
+        animationType="slide"
+        onRequestClose={() => setMyQrOpen(false)}
+      >
+        <ImageBackground
+          source={{ uri: appBackgroundUri }}
+          style={styles.qrScreenBg}
+          resizeMode="cover"
+        >
           <View
-            onStartShouldSetResponder={() => true}
-            style={styles.myQrCard}
+            style={[
+              styles.qrScreenOverlay,
+              {
+                backgroundColor: themeDef.isDark
+                  ? 'rgba(8,10,14,0.82)'
+                  : 'rgba(255,255,255,0.86)',
+                paddingTop: insets.top + 12,
+                paddingBottom: Math.max(insets.bottom, 16) + 8,
+              },
+            ]}
           >
-            <Text style={styles.myQrTitle}>{t.nostrMyQrTitle}</Text>
-            {displayNickname ? (
-              <Text style={styles.myQrName} numberOfLines={2}>
-                {displayNickname}
+            <Pressable
+              onPress={() => setMyQrOpen(false)}
+              style={styles.qrScreenBack}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel={t.cancel}
+            >
+              <Text style={styles.qrScreenBackIcon}>←</Text>
+            </Pressable>
+
+            <View style={styles.qrScreenHero}>
+              <Image source={{ uri: avatarUri }} style={styles.qrScreenAvatar} />
+              <Text style={styles.qrScreenName} numberOfLines={1}>
+                {displayNickname || t.nostrBarNoName}
               </Text>
-            ) : null}
+            </View>
+
             {qrSharePayload ? (
-              <View style={styles.myQrQrWrap}>
-                <QRCode value={qrSharePayload} size={220} color="#000000" backgroundColor="#ffffff" />
+              <View style={styles.qrScreenCard}>
+                <QRCode
+                  value={qrSharePayload}
+                  size={220}
+                  color="#0b0b0f"
+                  backgroundColor="#ffffff"
+                />
               </View>
             ) : null}
+
             {npub ? (
-              <Text style={styles.myQrNpubHint} selectable numberOfLines={2}>
-                npub · {npub.slice(0, 18)}…{npub.slice(-12)}
-              </Text>
+              <Pressable
+                onPress={copyNpub}
+                style={styles.qrScreenNpubRow}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t.copyNpub}
+              >
+                <Text style={styles.qrScreenNpubText} numberOfLines={1}>
+                  {npub.slice(0, 14)}…{npub.slice(-10)}
+                </Text>
+                <Text style={styles.qrScreenCopyIcon}>⧉</Text>
+              </Pressable>
             ) : null}
-            <Pressable onPress={() => setMyQrOpen(false)} style={styles.modalClose}>
-              <Text style={styles.modalCloseText}>{t.cancel}</Text>
+
+            <View style={styles.qrScreenSpacer} />
+
+            <Pressable
+              style={styles.qrScreenScanBtn}
+              onPress={() => {
+                setMyQrOpen(false);
+                setScanFriendOpen(true);
+              }}
+            >
+              <Text style={styles.qrScreenScanBtnText}>{t.nostrScanFriend}</Text>
             </Pressable>
           </View>
-        </Pressable>
+        </ImageBackground>
       </Modal>
 
       <NostrFriendQrScanModal
@@ -1736,6 +2151,26 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
   chev: { color: c.muted, fontSize: 14 },
   searchBtn: { padding: 8 },
   searchIcon: { color: c.text, fontSize: 20 },
+  feedTabsRow: {
+    flexDirection: 'row',
+    position: 'relative',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.line,
+  },
+  feedTabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  feedTabText: { color: c.muted, fontSize: 14, fontWeight: '600' },
+  feedTabTextActive: { color: c.text },
+  feedTabIndicator: {
+    position: 'absolute',
+    bottom: 0,
+    width: '50%',
+    height: 3,
+    borderRadius: 2,
+  },
   nostrBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1842,7 +2277,7 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
   videoPoster: { width: '100%', aspectRatio: 16 / 9, backgroundColor: c.surface },
   videoPosterFallback: { backgroundColor: c.elevated },
   videoPlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1868,7 +2303,7 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
     alignItems: 'center',
   },
   feedLightboxBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   feedLightboxHint: {
     position: 'absolute',
@@ -2002,29 +2437,66 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
     marginBottom: 4,
   },
   navCenterIcon: { color: c.text, fontSize: 22 },
-  myQrBackdrop: {
+  qrScreenBg: { flex: 1 },
+  qrScreenOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  myQrCard: {
-    backgroundColor: c.surface,
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: c.line,
+    paddingHorizontal: 24,
     alignItems: 'center',
   },
-  myQrTitle: { color: c.text, fontSize: 17, fontWeight: '700' },
-  myQrName: { color: c.muted, fontSize: 14, marginTop: 8, textAlign: 'center' },
-  myQrQrWrap: {
-    marginTop: 16,
-    padding: 12,
-    backgroundColor: '#fff',
-    borderRadius: 12,
+  qrScreenBack: {
+    alignSelf: 'flex-start',
+    padding: 6,
+    marginBottom: 8,
   },
-  myQrNpubHint: { color: c.muted, fontSize: 11, marginTop: 12, textAlign: 'center' },
+  qrScreenBackIcon: { color: c.text, fontSize: 24, fontWeight: '600' },
+  qrScreenHero: {
+    alignItems: 'center',
+    marginTop: 24,
+  },
+  qrScreenAvatar: {
+    width: 132,
+    height: 132,
+    borderRadius: 66,
+    borderWidth: 3,
+    borderColor: c.surface,
+  },
+  qrScreenName: {
+    color: c.text,
+    fontSize: 24,
+    fontWeight: '700',
+    marginTop: 16,
+    textAlign: 'center',
+  },
+  qrScreenCard: {
+    marginTop: 32,
+    padding: 18,
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 5,
+  },
+  qrScreenNpubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 20,
+    gap: 8,
+  },
+  qrScreenNpubText: { color: c.muted, fontSize: 14 },
+  qrScreenCopyIcon: { color: c.muted, fontSize: 15 },
+  qrScreenSpacer: { flex: 1 },
+  qrScreenScanBtn: {
+    width: '100%',
+    paddingVertical: 16,
+    borderRadius: 28,
+    backgroundColor: c.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  qrScreenScanBtnText: { color: c.bg, fontSize: 16, fontWeight: '700' },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.6)',
@@ -2193,7 +2665,7 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
     fontWeight: '600',
   },
   authorBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
   authorPanel: {
