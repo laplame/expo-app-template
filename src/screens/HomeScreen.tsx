@@ -62,7 +62,7 @@ import {
 } from '../services/loyaltyApi';
 import { useFocusEffect } from '@react-navigation/native';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
-import { createDiscountQrToken, redeemDiscountQrToken } from '../services/discountQrApi';
+import { createDiscountQrToken } from '../services/discountQrApi';
 import { pickDefaultWalletAddress } from '../utils/walletQr';
 import { formatAddressForUi } from '../utils/addressDisplay';
 import AddressPayReceiveModal from '../components/AddressPayReceiveModal';
@@ -769,18 +769,16 @@ export default function HomeScreen() {
   const appName = language === 'es' ? 'damecodigo' : 'link4deal';
   const displayName = (userName?.trim() || t.noRegistration);
 
+  /**
+   * Cerrar la vista del cupón NO debe canjearlo: antes esto llamaba a redeemDiscountQrToken,
+   * marcando el cupón como usado en DameCodigo aunque el negocio nunca lo escaneara — cualquier
+   * consumidor que abriera y cerrara su cupón lo quemaba en automático. El QR ya expira solo por
+   * TTL (ver ttlSeconds al crear) si nunca se presenta en un negocio; no hace falta invalidarlo
+   * aquí. El canje real solo lo dispara el punto de venta al procesar el pago.
+   */
   const closeDiscountCoupon = React.useCallback(() => {
-    const qrValue = secureRedeemCode;
-    if (qrValue && qrIssueState === 'ready') {
-      redeemDiscountQrToken({
-        qrValue,
-        readerId: 'mobile-coupon-close',
-        readerDeviceId: deviceId || 'unknown-device',
-        note: 'coupon_closed_from_mobile_app',
-      }).catch(() => {});
-    }
     setRedeemedProduct(null);
-  }, [deviceId, qrIssueState, secureRedeemCode]);
+  }, []);
 
   const closeRewardsQRAndShowSynced = React.useCallback(() => {
     setShowRewardsQRModal(false);

@@ -77,43 +77,27 @@ async function parseJsonSafe(res: Response): Promise<any> {
   }
 }
 
-/**
- * Respaldo offline alineado a la web: con % > 0 el prefijo incluye `-N` y el segmento local
- * reutiliza el código de referido L4D (mismo criterio que CouponRequestForm).
- */
-function buildLocalFallbackQr(payload: CreateDiscountQrRequest): string {
-  const pct = Math.max(0, Math.min(100, Math.floor(Number(payload.discountPercentage) || 0)));
-  const ref = (payload.referralCode ?? '')
-    .replace(/[^a-zA-Z0-9-]/g, '')
-    .trim();
-  const refSeg = ref || `P${payload.promotionId}`.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 40);
-  if (pct > 0) {
-    return `LINK4DEAL-DISCOUNT-${pct}.local.${refSeg}`;
-  }
-  return `LINK4DEAL-DISCOUNT.local.${refSeg}`;
-}
-
 function shouldFallbackOnBackendError(status: number, message?: string): boolean {
   if (status === 404 || status >= 500) return true;
   const m = (message || '').toLowerCase();
   return m.includes('route') || m.includes('does not exist');
 }
 
-function handleCreateResponse(res: Response, json: any, payload: CreateDiscountQrRequest): CreateDiscountQrResponse {
+function handleCreateResponse(res: Response, json: any): CreateDiscountQrResponse {
   if (!res.ok) {
     const backendMessage = json?.message ?? `HTTP ${res.status}`;
+    // Antes: si el backend fallaba (404/5xx), se fabricaba un QR "LINK4DEAL-DISCOUNT-N.local...."
+    // client-side con el % de descuento pedido — ok:true, como si fuera un cupón real. Ese token
+    // nunca es válido en el canje real (el backend lo rechaza por formato: no es un token de
+    // referencia firmado ni coincide con ningún referralCode existente — verificado en vivo contra
+    // producción), así que solo servía para mostrarle al usuario un cupón que jamás iba a poder
+    // redimir en una tienda — y de paso, cualquier % pedido pasaba sin validación de servidor. Ver
+    // docs_gen/AUDIT_REDENCION_CRYPTOMARKETING.md, hallazgo C2. Ahora se reporta como error real.
     if (shouldFallbackOnBackendError(res.status, backendMessage)) {
-      const pct = Math.max(0, Math.min(100, Math.floor(Number(payload.discountPercentage) || 0)));
       return {
-        ok: true,
+        ok: false,
         fallback: true,
-        qrValue: buildLocalFallbackQr(payload),
-        prefix: pct > 0 ? `LINK4DEAL-DISCOUNT-${pct}` : 'LINK4DEAL-DISCOUNT',
-        basePrefix: 'LINK4DEAL-DISCOUNT',
-        luxaesRedeemed: pct,
-        version: 'local',
-        ttlSeconds: 120,
-        message: 'Error conectando con backend QR. Se mostró un QR local de respaldo.',
+        message: 'No se pudo generar tu cupón (sin conexión con el servidor). Intenta de nuevo en unos segundos.',
       };
     }
     return { ok: false, message: backendMessage };
@@ -148,19 +132,12 @@ export async function createDiscountQrToken(
       body: JSON.stringify(payload),
     });
     const json = await parseJsonSafe(res);
-    return handleCreateResponse(res, json, payload);
+    return handleCreateResponse(res, json);
   } catch (e: any) {
-    const pct = Math.max(0, Math.min(100, Math.floor(Number(payload.discountPercentage) || 0)));
     return {
-      ok: true,
+      ok: false,
       fallback: true,
-      qrValue: buildLocalFallbackQr(payload),
-      prefix: pct > 0 ? `LINK4DEAL-DISCOUNT-${pct}` : 'LINK4DEAL-DISCOUNT',
-      basePrefix: 'LINK4DEAL-DISCOUNT',
-      luxaesRedeemed: pct,
-      version: 'local',
-      ttlSeconds: 120,
-      message: 'Error conectando con backend QR. Se mostró un QR local de respaldo.',
+      message: `${e?.message ?? 'Error de red'} — no se pudo generar tu cupón. Intenta de nuevo.`,
     };
   }
 }
@@ -185,19 +162,12 @@ export async function createDiscountQrTokenGet(
       headers: { Accept: 'application/json' },
     });
     const json = await parseJsonSafe(res);
-    return handleCreateResponse(res, json, params);
+    return handleCreateResponse(res, json);
   } catch (e: any) {
-    const pct = Math.max(0, Math.min(100, Math.floor(Number(params.discountPercentage) || 0)));
     return {
-      ok: true,
+      ok: false,
       fallback: true,
-      qrValue: buildLocalFallbackQr(params),
-      prefix: pct > 0 ? `LINK4DEAL-DISCOUNT-${pct}` : 'LINK4DEAL-DISCOUNT',
-      basePrefix: 'LINK4DEAL-DISCOUNT',
-      luxaesRedeemed: pct,
-      version: 'local',
-      ttlSeconds: 120,
-      message: 'Error conectando con backend QR. Se mostró un QR local de respaldo.',
+      message: `${e?.message ?? 'Error de red'} — no se pudo generar tu cupón. Intenta de nuevo.`,
     };
   }
 }
