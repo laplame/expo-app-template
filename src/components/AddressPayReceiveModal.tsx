@@ -216,7 +216,7 @@ export default function AddressPayReceiveModal({
     >
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
         <RNPressable
-          style={[StyleSheet.absoluteFillObject, { backgroundColor: 'rgba(0,0,0,0.5)' }]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)' }]}
           onPress={onClose}
         />
         <View style={{ width: '100%', maxWidth: 360, paddingHorizontal: 20, zIndex: 1, maxHeight: '92%' }} pointerEvents="box-none">

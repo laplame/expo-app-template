@@ -79,7 +79,7 @@ export default function NostrFriendQrScanModal({
               renderToHardwareTextureAndroid
             >
               <CameraView
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
                 facing="back"
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                 onBarcodeScanned={handleScan}

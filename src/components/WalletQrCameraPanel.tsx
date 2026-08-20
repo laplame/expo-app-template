@@ -53,9 +53,8 @@ export default function WalletQrCameraPanel({
           renderToHardwareTextureAndroid
         >
           <CameraView
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             facing="back"
-            barcodeScannerEnabled
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             onBarcodeScanned={handleScan}
             onMountError={(e) => {

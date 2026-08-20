@@ -22,6 +22,17 @@ module.exports = {
     ...appJson.expo,
     version,
     plugins: [
+      '@react-native-community/datetimepicker',
+      'expo-status-bar',
+      'expo-font',
+      [
+        'expo-splash-screen',
+        {
+          image: './assets/splash-icon.png',
+          resizeMode: 'contain',
+          backgroundColor: '#00704A',
+        },
+      ],
       'expo-secure-store',
       'expo-web-browser',
       [
