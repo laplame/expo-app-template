@@ -1,3 +1,5 @@
+import { getAuthAccessToken } from './storage';
+
 function trimTrailingSlash(value: string): string {
   return value.endsWith('/') ? value.slice(0, -1) : value;
 }
@@ -126,9 +128,16 @@ export async function createDiscountQrToken(
   payload: CreateDiscountQrRequest
 ): Promise<CreateDiscountQrResponse> {
   try {
+    // Con sesión iniciada, el backend deriva el userId real de este token y lo guarda DENTRO del
+    // payload del cupón (mismo QR, sin uno aparte) — así BizneAI lo recupera al escanear/canjear
+    // en crypto-marketing y lo puede mandar a su sección de clientes.
+    const accessToken = await getAuthAccessToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (accessToken?.trim()) headers.Authorization = `Bearer ${accessToken.trim()}`;
+
     const res = await fetch(`${API_BASE_URL}/discount-qr/create`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     const json = await parseJsonSafe(res);
@@ -157,9 +166,12 @@ export async function createDiscountQrTokenGet(
     });
     if (params.clientLatitude != null) q.set('clientLatitude', String(params.clientLatitude));
     if (params.clientLongitude != null) q.set('clientLongitude', String(params.clientLongitude));
+    const accessToken = await getAuthAccessToken();
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (accessToken?.trim()) headers.Authorization = `Bearer ${accessToken.trim()}`;
     const res = await fetch(`${API_BASE_URL}/discount-qr/create?${q}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers,
     });
     const json = await parseJsonSafe(res);
     return handleCreateResponse(res, json);
@@ -233,9 +245,12 @@ export async function issueDiscountQrByShortCode(
   const code = shortCode.trim().replace(/^#/, '');
   if (!code) return { ok: false, message: 'Código vacío' };
   try {
+    const accessToken = await getAuthAccessToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (accessToken?.trim()) headers.Authorization = `Bearer ${accessToken.trim()}`;
     const res = await fetch(`${API_BASE_URL}/discount-qr/codes/${encodeURIComponent(code)}/issue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     const json = await parseJsonSafe(res);

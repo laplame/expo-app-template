@@ -100,7 +100,7 @@ export default function InfluencerSearchBar({ language, brand }: Props) {
                 borderRadius="$full"
                 px="$2.5"
                 py="$1.5"
-                _pressed={{ opacity: 0.85 }}
+                $pressed={{ opacity: 0.85 }}
               >
                 <Text fontSize="$xs" fontWeight="$semibold" color={isSelected ? '$white' : '$textLight700'}>
                   {p.short}
@@ -126,7 +126,7 @@ export default function InfluencerSearchBar({ language, brand }: Props) {
           py="$2"
           alignItems="center"
           justifyContent="center"
-          _pressed={{ opacity: 0.9 }}
+          $pressed={{ opacity: 0.9 }}
           accessibilityLabel={strings.searchInfluencers}
         >
           <Text fontSize="$xl">🔍</Text>
@@ -139,7 +139,7 @@ export default function InfluencerSearchBar({ language, brand }: Props) {
           minWidth={40}
           alignItems="center"
           justifyContent="center"
-          _pressed={{ opacity: 0.9 }}
+          $pressed={{ opacity: 0.9 }}
           accessibilityLabel={strings.uploadScreenshot}
         >
           <Text fontSize="$xl">🖼️</Text>

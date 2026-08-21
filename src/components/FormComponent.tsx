@@ -231,7 +231,15 @@ export default function FormComponent({
             ) : (
               <Input>
                 <InputField
-                  type={field.type || 'text'}
+                  // InputField.type solo admite "text"/"password" (controla ocultar el texto);
+                  // no es el teclado. "email"/"number" deben ir por keyboardType para que el
+                  // dispositivo muestre el teclado correcto — antes se le pasaba 'email'/'number'
+                  // directo a `type`, que gluestack ignoraba silenciosamente.
+                  type={field.type === 'password' ? 'password' : 'text'}
+                  keyboardType={
+                    field.type === 'email' ? 'email-address' : field.type === 'number' ? 'numeric' : 'default'
+                  }
+                  autoCapitalize={field.type === 'email' ? 'none' : undefined}
                   placeholder={field.placeholder || field.label}
                   value={formData[field.name] || ''}
                   onChangeText={(value) => handleChange(field.name, value)}

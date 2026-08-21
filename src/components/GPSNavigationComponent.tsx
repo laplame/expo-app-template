@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
   VStack,
@@ -35,6 +35,7 @@ export default function GPSNavigationComponent({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [watching, setWatching] = useState(false);
+  const watchSubscriptionRef = useRef<Location.LocationSubscription | null>(null);
 
   const requestPermissions = async (): Promise<boolean> => {
     const { status } = await Location.requestForegroundPermissionsAsync();
@@ -94,7 +95,7 @@ export default function GPSNavigationComponent({
     setError(null);
 
     try {
-      await Location.watchPositionAsync(
+      watchSubscriptionRef.current = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.Balanced,
           timeInterval: updateInterval,
@@ -125,7 +126,11 @@ export default function GPSNavigationComponent({
 
   const stopWatching = () => {
     setWatching(false);
-    Location.stopLocationUpdatesAsync();
+    // Antes llamaba a stopLocationUpdatesAsync (API de tareas en segundo plano, no usada aquí);
+    // como nunca coincidía con lo iniciado por watchPositionAsync, el GPS seguía activo tras
+    // pulsar "detener". Se cancela la suscripción real.
+    watchSubscriptionRef.current?.remove();
+    watchSubscriptionRef.current = null;
   };
 
   useEffect(() => {

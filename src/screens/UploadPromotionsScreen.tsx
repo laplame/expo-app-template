@@ -7,6 +7,8 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { ScrollView, Alert, Linking, Platform, ActionSheetIOS, Pressable as RNPressable, Image, Switch, ActivityIndicator } from 'react-native';
 import * as Location from 'expo-location';
 
+import type { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+
 let DateTimePicker: React.ComponentType<any> | null = null;
 try {
   DateTimePicker = require('@react-native-community/datetimepicker').default;
@@ -421,7 +423,10 @@ export default function UploadPromotionsScreen() {
     }
   };
 
-  const addImageFromAssets = (assets: { uri: string; fileName?: string }[]) => {
+  // Antes duplicaba el shape a mano ({ uri; fileName?: string }); expo-image-picker declara
+  // fileName como `string | null | undefined` (puede venir null), así que el tipo local quedaba
+  // desincronizado. Se usa el tipo real para que no vuelva a desalinearse en un futuro upgrade.
+  const addImageFromAssets = (assets: Pick<ImagePicker.ImagePickerAsset, 'uri' | 'fileName'>[]) => {
     if (!assets.length) return;
     const mapped = assets.map((a) => ({
       uri: a.uri,
@@ -1291,7 +1296,7 @@ export default function UploadPromotionsScreen() {
                     mode="date"
                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                     minimumDate={today}
-                    onChange={(_, date) => {
+                    onChange={(_: DateTimePickerEvent, date?: Date) => {
                       if (Platform.OS === 'android') setShowPickerFrom(false);
                       if (date) setForm((f) => ({ ...f, validFrom: formatDateYMD(date) }));
                     }}
@@ -1322,7 +1327,7 @@ export default function UploadPromotionsScreen() {
                     mode="date"
                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                     minimumDate={form.validFrom ? new Date(form.validFrom) : today}
-                    onChange={(_, date) => {
+                    onChange={(_: DateTimePickerEvent, date?: Date) => {
                       if (Platform.OS === 'android') setShowPickerUntil(false);
                       if (date) setForm((f) => ({ ...f, validUntil: formatDateYMD(date) }));
                     }}

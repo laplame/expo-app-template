@@ -1,4 +1,8 @@
-import { nip05, nip59, type Event } from 'nostr-tools';
+import { nip05, nip59, type UnsignedEvent } from 'nostr-tools';
+
+/** `nip59.unwrapEvent` devuelve un "rumor" (evento sin firmar por diseño, NIP-59) — nunca trae
+ *  `sig`, así que tipar con `Event` (firmado) era incorrecto aunque la función nunca lea `sig`. */
+type Rumor = UnsignedEvent & { id: string };
 import type { SimplePool } from 'nostr-tools';
 import { parseFollowPubkey } from '../utils/nostrFollowInput';
 import { buildRfc2822Message, parseRfc2822Message } from './nostrMailMime';
@@ -22,7 +26,7 @@ export async function resolveMailRecipient(input: string): Promise<string | null
 }
 
 function rumorToMailMessage(
-  rumor: Event,
+  rumor: Rumor,
   direction: 'in' | 'out',
   ownerPubkey: string,
   peerPubkey: string

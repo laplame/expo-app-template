@@ -49,7 +49,7 @@ export default function DefiDealScreen() {
               p="$4"
               borderLeftWidth={4}
               borderLeftColor={brand}
-              _pressed={{ opacity: 0.95 }}
+              $pressed={{ opacity: 0.95 }}
             >
               <Text fontSize="$md" fontWeight="$bold" color={brand} mb="$1">
                 {item.term}

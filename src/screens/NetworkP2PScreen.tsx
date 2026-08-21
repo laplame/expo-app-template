@@ -420,7 +420,11 @@ export default function NetworkP2PScreen() {
 
   const [npub, setNpub] = useState('');
   const [pubHex, setPubHex] = useState('');
-  const [items, setItems] = useState<NostrFeedItem[]>(NOSTR_SEED_FEED);
+  /** Vacío al montar (no muestras de ejemplo) — se llena con el feed cacheado de la última
+   * apertura o con lo que llegue de los relays; si no hay ninguna de las dos cosas y no hay
+   * conexión, se muestra un aviso de "sin conexión" en vez de contenido de muestra. */
+  const [items, setItems] = useState<NostrFeedItem[]>([]);
+  const [offlineNoCache, setOfflineNoCache] = useState(false);
   const [loading, setLoading] = useState(false);
   const [relayHint, setRelayHint] = useState<'ok' | 'warn'>('ok');
   const [composeOpen, setComposeOpen] = useState(false);
@@ -613,6 +617,7 @@ export default function NetworkP2PScreen() {
       }
 
       setItems(merged);
+      setOfflineNoCache(false);
       await setNostrFeedCache(cacheKey, merged);
       await setNostrFeedSession({
         cacheKey,
@@ -623,18 +628,23 @@ export default function NetworkP2PScreen() {
       });
       if (relayItems.length === 0) setRelayHint('warn');
     } catch {
+      // Sin conexión (o relays caídos): mostrar el feed tal como quedó en la última apertura
+      // de Social Layer (caché en disco), nunca las muestras de ejemplo. Si tampoco hay
+      // caché (primera vez, sin conexión), se muestra el aviso de "sin conexión" — sin
+      // Alert bloqueante, que rompía la fluidez que buscamos.
       const disk = await getNostrFeedCache(cacheKey);
       if (disk?.length) {
         setItems(filterDisplayableNostrFeedItems(disk));
+        setOfflineNoCache(false);
       } else {
-        setItems((prev) => mergeFeedWithSeed(NOSTR_SEED_FEED, prev));
+        setItems([]);
+        setOfflineNoCache(true);
       }
       setRelayHint('warn');
-      Alert.alert('', t.loadError);
     } finally {
       setLoading(false);
     }
-  }, [feedMode, following, hashtagState, nostrSocialPrefsReady, t.loadError]);
+  }, [feedMode, following, hashtagState, nostrSocialPrefsReady]);
 
   const persistFeedSession = useCallback(
     async (offset: number) => {
@@ -1384,6 +1394,12 @@ export default function NetworkP2PScreen() {
             ) : null}
             {items.length === 0 && feedMode === 'following' && following.length > 0 ? (
               <Text style={styles.emptyHint}>{t.noRelayNotes}</Text>
+            ) : null}
+            {offlineNoCache ? (
+              <View style={styles.offlineHintBox}>
+                <Text style={styles.offlineHintTitle}>{t.offlineTitle}</Text>
+                <Text style={styles.emptyHint}>{t.offlineNoCacheHint}</Text>
+              </View>
             ) : null}
           </>
         }
@@ -2253,6 +2269,18 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
     fontSize: 13,
     paddingHorizontal: 14,
     paddingVertical: 8,
+  },
+  offlineHintBox: {
+    alignItems: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 24,
+  },
+  offlineHintTitle: {
+    color: c.text,
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 4,
+    textAlign: 'center',
   },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginLeft: 58 },
   postWrap: { paddingVertical: 12, paddingHorizontal: 12 },

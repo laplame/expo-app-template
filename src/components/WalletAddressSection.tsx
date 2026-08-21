@@ -328,7 +328,7 @@ function WalletAddressSectionManualOnly({
               borderRadius="$lg"
               p="$3"
               borderLeftWidth={4}
-              borderLeftColor={item.isDefault ? {brand} : '$borderLight300'}
+              borderLeftColor={item.isDefault ? brand : '$borderLight300'}
             >
               <HStack justifyContent="space-between" alignItems="center" flexWrap="wrap">
                 <VStack flex={1} space="xs">
@@ -595,7 +595,7 @@ function WalletAddressSectionWithMetaMask({
               borderRadius="$lg"
               p="$3"
               borderLeftWidth={4}
-              borderLeftColor={item.isDefault ? {brand} : '$borderLight300'}
+              borderLeftColor={item.isDefault ? brand : '$borderLight300'}
             >
               <HStack justifyContent="space-between" alignItems="center" flexWrap="wrap">
                 <VStack flex={1} space="xs">

@@ -12,6 +12,7 @@ import {
   InputField,
 } from '@gluestack-ui/themed';
 import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Modal,
   View,
@@ -23,7 +24,8 @@ import {
   StyleSheet,
   ScrollView as RNScrollView,
 } from 'react-native';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { DrawerActions, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import * as Location from 'expo-location';
 import { haversineMeters } from '../utils/geo';
@@ -294,9 +296,16 @@ const KYC_FIELD_KEYS = ['fullName', 'idType', 'idNumber', 'dateOfBirth', 'addres
 const KYC_TOTAL_FIELDS = KYC_FIELD_KEYS.length;
 
 export default function HomeScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'Home'>>();
+  const insets = useSafeAreaInsets();
   const route = useRoute<RouteProp<RootStackParamList, 'Home'>>();
-  const currentRoute = route.name ?? 'Home';
+  // Tipo ensanchado a propósito: route.name se infiere como el literal "Home" (por el genérico de
+  // useRoute arriba), pero currentRoute se compara contra otras rutas más abajo (barra inferior).
+  const currentRoute: string = route.name ?? 'Home';
+  // El <ScrollView ref={...}> renderizado más abajo es el de gluestack (forwardRef sobre el de
+  // React Native), de ahí .scrollTo más abajo. El .d.ts de gluestack declara `ref` como
+  // `Ref<typeof ScrollView>` (el tipo del propio componente, no de su instancia) — no hay forma
+  // correcta de tipar esto contra ese defecto de la librería; el cast en el JSX queda documentado.
   const mainScrollRef = useRef<import('react-native').ScrollView | null>(null);
   const [promoSectionY, setPromoSectionY] = useState(0);
   const { language, userName, appBackgroundUri } = useSettings();
@@ -324,7 +333,7 @@ export default function HomeScreen() {
   const [secureRedeemCode, setSecureRedeemCode] = useState('');
   /** Alineado a API `luxaesRedeemed` (= % de descuento tras create). */
   const [couponLuxaesRedeemed, setCouponLuxaesRedeemed] = useState<number | null>(null);
-  const [qrIssueState, setQrIssueState] = useState<'idle' | 'issuing' | 'ready' | 'error'>('idle');
+  const [qrIssueState, setQrIssueState] = useState<'idle' | 'issuing' | 'ready' | 'error' | 'redirect'>('idle');
   const [qrSecondsLeft, setQrSecondsLeft] = useState<number | null>(null);
   const [qrIssueError, setQrIssueError] = useState<string | null>(null);
   const [qrWarning, setQrWarning] = useState<string | null>(null);
@@ -827,10 +836,10 @@ export default function HomeScreen() {
       <Box bg={brand} pt="$12" pb="$2" px="$4">
         <Box flexDirection="row" alignItems="center" justifyContent="space-between">
           <Pressable
-            onPress={() => (navigation as any).openDrawer()}
+            onPress={() => navigation.getParent()?.dispatch(DrawerActions.openDrawer())}
             p="$2"
             hitSlop={8}
-            _pressed={{ opacity: 0.8 }}
+            $pressed={{ opacity: 0.8 }}
           >
             <Text fontSize="$2xl" color="$white" fontWeight="$bold">☰</Text>
           </Pressable>
@@ -858,11 +867,11 @@ export default function HomeScreen() {
         style={{ flex: 1 }}
         resizeMode="cover"
       >
-        <ScrollView 
-          ref={mainScrollRef}
-          flex={1} 
+        <ScrollView
+          ref={mainScrollRef as any}
+          flex={1}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 80 }}
+          contentContainerStyle={{ paddingBottom: 80 + Math.max(0, insets.bottom - 8) }}
         >
           <VStack space="md" px="$4" pt="$4">
           <VStack space="xs">
@@ -884,7 +893,7 @@ export default function HomeScreen() {
                     {!(userName?.trim()) ? (
                       <Pressable
                         onPress={() => (navigation as any).navigate('NYC')}
-                        _pressed={{ opacity: 0.9 }}
+                        $pressed={{ opacity: 0.9 }}
                       >
                         <Text
                           accessibilityRole="header"
@@ -904,7 +913,7 @@ export default function HomeScreen() {
                         </Text>
                       </Pressable>
                     ) : (
-                      <Pressable onPress={() => setShowUserQRModal(true)} _pressed={{ opacity: 0.9 }}>
+                      <Pressable onPress={() => setShowUserQRModal(true)} $pressed={{ opacity: 0.9 }}>
                         <Text
                           accessibilityRole="header"
                           fontSize="$5xl"
@@ -952,7 +961,7 @@ export default function HomeScreen() {
                   bg="rgba(255,255,255,0.14)"
                   borderRadius="$lg"
                   p="$3"
-                  _pressed={{ opacity: 0.88 }}
+                  $pressed={{ opacity: 0.88 }}
                 >
                   <VStack space="sm">
                     <HStack justifyContent="space-between" alignItems="center">
@@ -978,7 +987,7 @@ export default function HomeScreen() {
                         flex={1}
                         accessibilityRole="button"
                         accessibilityLabel={language === 'es' ? 'Saldo: pagar o cobrar' : 'Balance: pay or receive'}
-                        _pressed={{ opacity: 0.92 }}
+                        $pressed={{ opacity: 0.92 }}
                       >
                         <Box
                           bg="$white"
@@ -1019,7 +1028,7 @@ export default function HomeScreen() {
               p="$4"
               borderWidth={1}
               borderColor="$borderLight200"
-              _pressed={{ opacity: 0.9 }}
+              $pressed={{ opacity: 0.9 }}
             >
               <HStack justifyContent="space-between" alignItems="center">
                 <VStack space="xs">
@@ -1220,11 +1229,13 @@ export default function HomeScreen() {
         borderTopWidth={1}
         borderTopColor="$borderLight200"
         px="$4"
-        py="$2"
-        safeAreaBottom
+        pt="$2"
+        // `safeAreaBottom` no es un prop real de gluestack Box — se ignoraba en silencio y la
+        // barra nunca respetaba el inset inferior (home indicator / gesture bar).
+        pb={Math.max(8, insets.bottom)}
       >
         <HStack justifyContent="space-around" alignItems="center">
-          <Pressable onPress={() => (navigation as any).navigate('Home')} _pressed={{ opacity: 0.7 }}>
+          <Pressable onPress={() => (navigation as any).navigate('Home')} $pressed={{ opacity: 0.7 }}>
             <VStack alignItems="center" space="xs">
               <Text fontSize="$xl">🏠</Text>
               <Text fontSize="$xs" color={currentRoute === 'Home' ? brand : '$textLight500'} fontWeight={currentRoute === 'Home' ? '$semibold' : '$normal'}>
@@ -1232,7 +1243,7 @@ export default function HomeScreen() {
               </Text>
             </VStack>
           </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('Home')} _pressed={{ opacity: 0.7 }}>
+          <Pressable onPress={() => (navigation as any).navigate('Home')} $pressed={{ opacity: 0.7 }}>
             <VStack alignItems="center" space="xs">
               <Text fontSize="$xl" opacity={currentRoute === 'Home' ? 1 : 0.5}>☕</Text>
               <Text fontSize="$xs" color={currentRoute === 'Home' ? brand : '$textLight500'}>
@@ -1240,7 +1251,7 @@ export default function HomeScreen() {
               </Text>
             </VStack>
           </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('Wallet')} _pressed={{ opacity: 0.7 }}>
+          <Pressable onPress={() => (navigation as any).navigate('Wallet')} $pressed={{ opacity: 0.7 }}>
             <VStack alignItems="center" space="xs">
               <Text fontSize="$xl" opacity={currentRoute === 'Wallet' ? 1 : 0.5}>💳</Text>
               <Text fontSize="$xs" color={currentRoute === 'Wallet' ? brand : '$textLight500'}>
@@ -1248,7 +1259,7 @@ export default function HomeScreen() {
               </Text>
             </VStack>
           </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('PromotionsMap')} _pressed={{ opacity: 0.7 }}>
+          <Pressable onPress={() => (navigation as any).navigate('PromotionsMap')} $pressed={{ opacity: 0.7 }}>
             <VStack alignItems="center" space="xs">
               <Text fontSize="$xl" opacity={currentRoute === 'PromotionsMap' ? 1 : 0.5}>❤️</Text>
               <Text fontSize="$xs" color={currentRoute === 'PromotionsMap' ? brand : '$textLight500'}>
@@ -1256,7 +1267,7 @@ export default function HomeScreen() {
               </Text>
             </VStack>
           </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('Settings')} _pressed={{ opacity: 0.7 }}>
+          <Pressable onPress={() => (navigation as any).navigate('Settings')} $pressed={{ opacity: 0.7 }}>
             <VStack alignItems="center" space="xs">
               <Text fontSize="$xl" opacity={currentRoute === 'Settings' ? 1 : 0.5}>👤</Text>
               <Text fontSize="$xs" color={currentRoute === 'Settings' ? brand : '$textLight500'}>

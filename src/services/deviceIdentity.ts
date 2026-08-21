@@ -8,7 +8,7 @@ const DEVICE_ID_KEY = '@link4deal/device_id';
 async function getNativeDeviceSource(): Promise<string> {
   try {
     if (Platform.OS === 'android') {
-      return Application.androidId ?? '';
+      return Application.getAndroidId() ?? '';
     }
     if (Platform.OS === 'ios') {
       const iosId = await Application.getIosIdForVendorAsync();

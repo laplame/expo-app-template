@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import { DrawerActions, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import { Pressable, Text } from '@gluestack-ui/themed';
@@ -73,10 +73,10 @@ function StackNavigator() {
         },
         headerLeft: () => (
           <Pressable
-            onPress={() => navigation.openDrawer()}
+            onPress={() => navigation.getParent()?.dispatch(DrawerActions.openDrawer())}
             px="$4"
             py="$2"
-            _pressed={{ opacity: 0.7 }}
+            $pressed={{ opacity: 0.7 }}
           >
             <Text color="$white" fontSize="$xl" fontWeight="$bold">
               ☰

@@ -195,7 +195,10 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
             if (d.socialMedia?.length) {
               d.socialMedia.forEach((s) => {
                 const raw = (s.platform ?? 'Instagram').trim();
-                const plat = platMap[raw.toLowerCase()] ?? (raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()) ?? 'Instagram';
+                // El `?? 'Instagram'` final nunca disparaba: la concatenación de strings de la
+                // izquierda jamás es null/undefined, ni siquiera con `raw` vacío (queda ''). Se usa
+                // `||` para que sí cubra ese caso (platform vacío tras trim).
+                const plat = platMap[raw.toLowerCase()] ?? ((raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()) || 'Instagram');
                 if (next[plat]) {
                   next[plat] = {
                     username: (s.username ?? s.url ?? '').trim() || next[plat].username,
@@ -463,7 +466,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                     borderRadius="$full"
                     px="$3"
                     py="$1.5"
-                    _pressed={{ opacity: 0.85 }}
+                    $pressed={{ opacity: 0.85 }}
                   >
                     <Text fontSize="$sm" fontWeight="$semibold" color={isSelected ? '$white' : '$textLight700'}>
                       {p.short}
@@ -488,7 +491,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                 borderRadius="$lg"
                 px="$4"
                 py="$2"
-                _pressed={{ opacity: 0.9 }}
+                $pressed={{ opacity: 0.9 }}
                 disabled={searching}
               >
                 <Text fontSize="$lg" color="$white">{searching ? '…' : '🔍'}</Text>
@@ -498,7 +501,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                 bg="#1a73e8"
                 borderRadius="$lg"
                 p="$2"
-                _pressed={{ opacity: 0.9 }}
+                $pressed={{ opacity: 0.9 }}
                 disabled={analyzing}
               >
                 <Text fontSize="$lg">{analyzing ? '…' : '🖼️'}</Text>
@@ -554,25 +557,25 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
             <HStack space="sm" flexWrap="wrap">
               <Button
                 flex={1}
-                minW={120}
+                minWidth={120}
                 onPress={() => void openInfluencerProfile(createdInfluencer, language)}
                 bg="#1a73e8"
               >
                 <ButtonText color="$white">{t.viewProfileWeb}</ButtonText>
               </Button>
-              <Button flex={1} minW={120} onPress={resetAndAddAnother} variant="outline" borderColor={brand}>
+              <Button flex={1} minWidth={120} onPress={resetAndAddAnother} variant="outline" borderColor={brand}>
                 <ButtonText color={brand}>{t.addAnother}</ButtonText>
               </Button>
               <Button
                 flex={1}
-                minW={120}
+                minWidth={120}
                 onPress={() => navigation.navigate('InfluencersList')}
                 variant="outline"
                 borderColor={brand}
               >
                 <ButtonText color={brand}>{t.viewInfluencersFeed}</ButtonText>
               </Button>
-              <Button flex={1} minW={120} onPress={() => navigation.goBack()} bg={brand}>
+              <Button flex={1} minWidth={120} onPress={() => navigation.goBack()} bg={brand}>
                 <ButtonText color="$white">{t.done}</ButtonText>
               </Button>
             </HStack>
@@ -607,7 +610,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                       borderRadius="$md"
                       px="$3"
                       py="$2"
-                      _pressed={{ opacity: 0.9 }}
+                      $pressed={{ opacity: 0.9 }}
                     >
                       <Text fontSize="$sm" color={brand} fontWeight="$medium">{t.changePhoto}</Text>
                     </Pressable>
@@ -622,7 +625,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                     borderStyle="dashed"
                     p="$4"
                     alignItems="center"
-                    _pressed={{ opacity: 0.9 }}
+                    $pressed={{ opacity: 0.9 }}
                   >
                     <Text fontSize="$2xl">🖼️</Text>
                     <Text fontSize="$sm" color="$textLight600" mt="$1">{t.pickProfilePhoto}</Text>
@@ -642,7 +645,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                 </VStack>
                 <VStack space="xs">
                   <Text fontSize="$sm" fontWeight="$medium">{t.bio} *</Text>
-                <Input size="sm" minH={80}>
+                <Input size="sm" minHeight={80}>
                   <InputField
                     placeholder={language === 'es' ? 'Breve descripción...' : 'Brief description...'}
                     value={form.bio}
@@ -672,7 +675,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                         borderRadius="$full"
                         px="$2"
                         py="$1"
-                        _pressed={{ opacity: 0.85 }}
+                        $pressed={{ opacity: 0.85 }}
                       >
                         <Text fontSize="$xs" color={isSelected ? '$white' : '$textLight700'}>{label}</Text>
                       </Pressable>
@@ -708,7 +711,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                       borderRadius="$full"
                       px="$2"
                       py="$1"
-                      _pressed={{ opacity: 0.85 }}
+                      $pressed={{ opacity: 0.85 }}
                     >
                       <Text fontSize="$xs" color={isSelected ? '$white' : '$textLight700'}>{label}</Text>
                     </Pressable>
@@ -723,7 +726,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
                   {SOCIAL_PLATFORMS.map((p) => (
                     <HStack key={p.id} space="sm" alignItems="center">
                       <Text fontSize="$sm" w={72}>{p.label}</Text>
-                      <Input flex={1} size="sm" minW={80}>
+                      <Input flex={1} size="sm" minWidth={80}>
                         <InputField
                           placeholder="@usuario"
                           value={form.socialByPlatform[p.id]?.username ?? ''}
@@ -863,7 +866,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
               borderWidth={1}
               borderColor="$borderLight200"
               borderStyle="dashed"
-              _pressed={{ opacity: 0.9 }}
+              $pressed={{ opacity: 0.9 }}
             >
               <Text fontSize="$md" color={brand} fontWeight="$semibold" textAlign="center">
                 🔗 {t.createViaWeb}

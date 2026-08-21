@@ -4,10 +4,8 @@ import {
   Alert,
   Linking,
   Modal,
-  Pressable,
   RefreshControl,
   ScrollView,
-  Text,
   TextInput,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -15,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SimplePool, getPublicKey, nip05 } from 'nostr-tools';
-import { Box, Button, ButtonText, HStack, VStack } from '@gluestack-ui/themed';
+import { Box, Button, ButtonText, HStack, VStack, Text, Pressable } from '@gluestack-ui/themed';
 import { useSettings } from '../context/SettingsContext';
 import { useBrandTheme } from '../theme/useBrandTheme';
 import type { RootStackParamList } from '../navigation/AppNavigator';
@@ -89,10 +87,14 @@ export default function EmailDexScreen() {
         const hex = getPublicKey(sk);
         setPubHex(hex);
         setNpub(npubFromSecret(sk));
-        setNip05Address(profile.nip05.trim());
-        if (profile.nip05.trim() && nip05.isNip05(profile.nip05.trim())) {
+        const trimmedNip05 = profile.nip05.trim();
+        setNip05Address(trimmedNip05);
+        // nip05.isNip05 sí es un type guard (value is Nip05), pero solo estrecha el tipo de la
+        // MISMA referencia probada — llamar profile.nip05.trim() de nuevo cuenta como una
+        // expresión distinta para TypeScript. Reusar la constante evita el mismatch de tipos.
+        if (trimmedNip05 && nip05.isNip05(trimmedNip05)) {
           try {
-            const ok = await nip05.isValid(hex, profile.nip05.trim());
+            const ok = await nip05.isValid(hex, trimmedNip05);
             if (!cancelled) setNip05Verified(ok);
           } catch {
             if (!cancelled) setNip05Verified(false);

@@ -23,9 +23,10 @@ import { useNavigation } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
 import { useBrandTheme } from '../theme/useBrandTheme';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
-import { getUserId, getWalletAddresses } from '../services/storage';
+import { getWalletAddresses } from '../services/storage';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import * as WalletQr from '../utils/walletQr';
+import { createIdentityQr } from '../services/identityQrApi';
 import { formatAddressForUi } from '../utils/addressDisplay';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import WalletQrCameraPanel from './WalletQrCameraPanel';
@@ -56,6 +57,7 @@ function modalTranslations(language: 'en' | 'es') {
         'Completa verificación KYC o KYB para ver la dirección completa. El QR sigue siendo válido.',
       largeAmountUsdLxeWalletHint:
         'Para montos mayores a 20 USD (USDLXE), usa la pantalla Billetera.',
+      qrGenerating: 'Generando tu QR…',
     };
   }
   return {
@@ -82,6 +84,7 @@ function modalTranslations(language: 'en' | 'es') {
       'Complete KYC or KYB to see your full address. The QR code still encodes the correct address.',
     largeAmountUsdLxeWalletHint:
       'For amounts over 20 USD (USDLXE), use the Wallet screen.',
+    qrGenerating: 'Generating your QR…',
   };
 }
 
@@ -116,7 +119,6 @@ export default function AddressPayReceiveModal({
   const [userQrIntent, setUserQrIntent] = useState<'pay' | 'receive'>('pay');
   const [payAmountInput, setPayAmountInput] = useState('');
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
-  const [userIdForQr, setUserIdForQr] = useState('');
   const [deviceId, setDeviceId] = useState('');
   const lastScanAt = useRef(0);
 
@@ -126,13 +128,11 @@ export default function AddressPayReceiveModal({
     setPayAmountInput('');
     let cancelled = false;
     (async () => {
-      const uid = await getUserId();
       const dev = await getOrCreateDeviceId().catch(() => '');
       const list = await getWalletAddresses();
       const picked = WalletQr.pickDefaultWalletAddress(list);
       const addr = addressOverride != null && addressOverride.trim() !== '' ? addressOverride.trim() : picked;
       if (!cancelled) {
-        setUserIdForQr(uid || '');
         setDeviceId(dev || '');
         setResolvedAddress(addr);
       }
@@ -170,24 +170,47 @@ export default function AddressPayReceiveModal({
     [userQrIntent, resolvedAddress, payAmountParsed]
   );
 
-  const userQRValue = useMemo(() => {
-    if (userQrIntent === 'pay' && resolvedAddress) {
-      if (payBlockedByLimit || payNeedsAmount) return '';
-      return WalletQr.buildIdentificationQr('pay', resolvedAddress, userIdForQr, deviceId, payAmountParsed);
+  const [userQRValue, setUserQRValue] = useState('');
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+
+  // El QR ya no se arma en el dispositivo (antes quedaba en texto plano, legible por cualquier
+  // lector genérico): se le pide al backend un token cifrado (AES-256-GCM + HMAC, prefijo
+  // `LINK4DEAL-ID`) que solo link4deal puede descifrar. Con sesión iniciada, el userId es la
+  // cuenta real (el servidor lo deriva del token de acceso, no de lo que mande el cliente).
+  useEffect(() => {
+    if (!visible || !deviceId) {
+      setUserQRValue('');
+      return;
     }
     if (userQrIntent === 'receive') {
-      return '';
+      setUserQRValue('');
+      return;
     }
-    return WalletQr.buildIdentificationQr(userQrIntent, resolvedAddress, userIdForQr, deviceId);
-  }, [
-    userQrIntent,
-    resolvedAddress,
-    userIdForQr,
-    deviceId,
-    payBlockedByLimit,
-    payNeedsAmount,
-    payAmountParsed,
-  ]);
+    if (resolvedAddress && (payBlockedByLimit || payNeedsAmount)) {
+      setUserQRValue('');
+      return;
+    }
+    let cancelled = false;
+    setQrLoading(true);
+    setQrError(null);
+    createIdentityQr({ deviceId, walletAddress: resolvedAddress })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.qrValue) {
+          setUserQRValue(res.qrValue);
+        } else {
+          setUserQRValue('');
+          setQrError(res.message ?? 'No se pudo generar el QR');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setQrLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, userQrIntent, resolvedAddress, deviceId, payBlockedByLimit, payNeedsAmount]);
 
   const onQrPayload = useCallback(
     (data: string) => {
@@ -277,7 +300,7 @@ export default function AddressPayReceiveModal({
                   borderColor={brand}
                   onPress={() => setUserQrIntent('pay')}
                 >
-                  <ButtonText color={userQrIntent === 'pay' ? '$white' : {brand}}>{t.qrPay}</ButtonText>
+                  <ButtonText color={userQrIntent === 'pay' ? '$white' : brand}>{t.qrPay}</ButtonText>
                 </Button>
                 <Button
                   flex={1}
@@ -290,7 +313,7 @@ export default function AddressPayReceiveModal({
                     setPayAmountInput('');
                   }}
                 >
-                  <ButtonText color={userQrIntent === 'receive' ? '$white' : {brand}}>{t.qrReceive}</ButtonText>
+                  <ButtonText color={userQrIntent === 'receive' ? '$white' : brand}>{t.qrReceive}</ButtonText>
                 </Button>
               </HStack>
 
@@ -337,6 +360,14 @@ export default function AddressPayReceiveModal({
               ) : userQrIntent === 'pay' && resolvedAddress && payNeedsAmount ? (
                 <Text fontSize="$sm" color="$textLight600" textAlign="center" mb="$3">
                   {t.payNeedAmount}
+                </Text>
+              ) : userQrIntent === 'pay' && qrLoading ? (
+                <Text fontSize="$sm" color="$textLight600" textAlign="center" mb="$3">
+                  {t.qrGenerating}
+                </Text>
+              ) : userQrIntent === 'pay' && qrError ? (
+                <Text fontSize="$sm" color="#B91C1C" textAlign="center" mb="$3">
+                  {qrError}
                 </Text>
               ) : userQrIntent === 'pay' && userQRValue ? (
                 <Box bg="$white" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200" mb="$3">

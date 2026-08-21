@@ -203,8 +203,9 @@ export default function MediaUploadComponent({
                   <Image
                     source={{ uri: cloudinaryUrl || uri }}
                     alt={`Selected image ${index + 1}`}
-                    width="100%"
-                    height={200}
+                    // width/height de gluestack Image solo aceptan number; el ancho al 100% del
+                    // contenedor necesita ir por style (soporta porcentaje como RN nativo).
+                    style={{ width: '100%', height: 200 }}
                     resizeMode="cover"
                   />
                   {isUploading && (

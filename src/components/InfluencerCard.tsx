@@ -494,7 +494,7 @@ export default function InfluencerCard({
 
   if (onPress) {
     return (
-      <Pressable onPress={onPress} _pressed={{ opacity: 0.9 }}>
+      <Pressable onPress={onPress} $pressed={{ opacity: 0.9 }}>
         {content}
       </Pressable>
     );

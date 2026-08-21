@@ -266,6 +266,8 @@ export function getNetworkP2PStrings(lang: UiLanguage) {
       themeToggleToLight: 'Cambiar a modo claro',
       feedHeadHashtag: 'Hashtag',
       noRelayNotes: 'Sin notas de relays para este filtro.',
+      offlineTitle: 'Sin conexión',
+      offlineNoCacheHint: 'No se pudo cargar el feed y no hay nada guardado de tu última visita. Se actualizará solo cuando vuelva la conexión.',
       paid402Title: 'Contenido con pago (HTTP 402 + EIP-2612)',
       paid402Hint:
         'El servidor debe responder 402 con JSON scheme «eip2612-permit» (token, spender, value, deadline, settleUrl). Tras firmar permit en MetaMask, se liquida con POST.',
@@ -391,6 +393,8 @@ export function getNetworkP2PStrings(lang: UiLanguage) {
     themeToggleToLight: 'Switch to light mode',
     feedHeadHashtag: 'Hashtag',
     noRelayNotes: 'No relay notes for this filter.',
+    offlineTitle: 'No connection',
+    offlineNoCacheHint: "Couldn't load the feed and there's nothing saved from your last visit. It'll update once you're back online.",
     paid402Title: 'Paid content (HTTP 402 + EIP-2612)',
     paid402Hint:
       'The server must return HTTP 402 with JSON scheme «eip2612-permit» (token, spender, value, deadline, settleUrl). After you sign the permit in MetaMask, the app POSTs to settle.',
