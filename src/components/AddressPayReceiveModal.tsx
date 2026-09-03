@@ -23,7 +23,12 @@ import { useNavigation } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
 import { useBrandTheme } from '../theme/useBrandTheme';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
-import { getWalletAddresses } from '../services/storage';
+import {
+  getWalletAddresses,
+  getUserId,
+  getCachedIdentityQr,
+  setCachedIdentityQr,
+} from '../services/storage';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import * as WalletQr from '../utils/walletQr';
 import { createIdentityQr } from '../services/identityQrApi';
@@ -58,6 +63,9 @@ function modalTranslations(language: 'en' | 'es') {
       largeAmountUsdLxeWalletHint:
         'Para montos mayores a 20 USD (USDLXE), usa la pantalla Billetera.',
       qrGenerating: 'Generando tu QR…',
+      accountIdLabel: 'ID de cuenta',
+      deviceIdLabel: 'ID de dispositivo (sin cuenta)',
+      offlineCachedIdQrHint: 'Mostrando tu QR guardado (sin conexión). Sigue siendo válido.',
     };
   }
   return {
@@ -85,6 +93,9 @@ function modalTranslations(language: 'en' | 'es') {
     largeAmountUsdLxeWalletHint:
       'For amounts over 20 USD (USDLXE), use the Wallet screen.',
     qrGenerating: 'Generating your QR…',
+    accountIdLabel: 'Account ID',
+    deviceIdLabel: 'Device ID (no account)',
+    offlineCachedIdQrHint: 'Showing your saved QR (offline). Still valid.',
   };
 }
 
@@ -120,6 +131,9 @@ export default function AddressPayReceiveModal({
   const [payAmountInput, setPayAmountInput] = useState('');
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState('');
+  /** Identidad local (userId si hay cuenta, deviceId si no) — se resuelve 100% sin red. */
+  const [ownerId, setOwnerId] = useState('');
+  const [identityKind, setIdentityKind] = useState<'account' | 'guest'>('guest');
   const lastScanAt = useRef(0);
 
   useEffect(() => {
@@ -132,9 +146,17 @@ export default function AddressPayReceiveModal({
       const list = await getWalletAddresses();
       const picked = WalletQr.pickDefaultWalletAddress(list);
       const addr = addressOverride != null && addressOverride.trim() !== '' ? addressOverride.trim() : picked;
+      const localUserId = await getUserId().catch(() => null);
       if (!cancelled) {
         setDeviceId(dev || '');
         setResolvedAddress(addr);
+        if (localUserId && localUserId.trim()) {
+          setIdentityKind('account');
+          setOwnerId(localUserId.trim());
+        } else {
+          setIdentityKind('guest');
+          setOwnerId(dev || '');
+        }
       }
     })();
     return () => {
@@ -173,6 +195,7 @@ export default function AddressPayReceiveModal({
   const [userQRValue, setUserQRValue] = useState('');
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [isShowingCachedOfflineIdQr, setIsShowingCachedOfflineIdQr] = useState(false);
 
   // El QR ya no se arma en el dispositivo (antes quedaba en texto plano, legible por cualquier
   // lector genérico): se le pide al backend un token cifrado (AES-256-GCM + HMAC, prefijo
@@ -181,28 +204,54 @@ export default function AddressPayReceiveModal({
   useEffect(() => {
     if (!visible || !deviceId) {
       setUserQRValue('');
+      setIsShowingCachedOfflineIdQr(false);
       return;
     }
     if (userQrIntent === 'receive') {
       setUserQRValue('');
+      setIsShowingCachedOfflineIdQr(false);
       return;
     }
     if (resolvedAddress && (payBlockedByLimit || payNeedsAmount)) {
       setUserQRValue('');
+      setIsShowingCachedOfflineIdQr(false);
       return;
     }
     let cancelled = false;
     setQrLoading(true);
     setQrError(null);
+    setIsShowingCachedOfflineIdQr(false);
+
+    /** Sin red o error del backend: si hay un QR real (firmado por servidor) cacheado, vigente
+     *  y de la misma identidad actual (cuenta o invitado), se muestra en vez del error. */
+    const tryShowCachedIdQr = async (): Promise<boolean> => {
+      if (!ownerId) return false;
+      const cached = await getCachedIdentityQr();
+      if (!cached || cached.expiresAtMs <= Date.now()) return false;
+      if (cached.ownerId !== ownerId || cached.kind !== identityKind) return false;
+      setUserQRValue(cached.qrValue);
+      setIsShowingCachedOfflineIdQr(true);
+      return true;
+    };
+
     createIdentityQr({ deviceId, walletAddress: resolvedAddress })
-      .then((res) => {
+      .then(async (res) => {
         if (cancelled) return;
         if (res.ok && res.qrValue) {
           setUserQRValue(res.qrValue);
-        } else {
-          setUserQRValue('');
-          setQrError(res.message ?? 'No se pudo generar el QR');
+          if (ownerId) {
+            void setCachedIdentityQr({
+              qrValue: res.qrValue,
+              expiresAtMs: Date.now() + (res.ttlSeconds ?? 3600) * 1000,
+              ownerId,
+              kind: identityKind,
+            });
+          }
+          return;
         }
+        if (await tryShowCachedIdQr()) return;
+        setUserQRValue('');
+        setQrError(res.message ?? 'No se pudo generar el QR');
       })
       .finally(() => {
         if (!cancelled) setQrLoading(false);
@@ -210,7 +259,7 @@ export default function AddressPayReceiveModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, userQrIntent, resolvedAddress, deviceId, payBlockedByLimit, payNeedsAmount]);
+  }, [visible, userQrIntent, resolvedAddress, deviceId, payBlockedByLimit, payNeedsAmount, ownerId, identityKind]);
 
   const onQrPayload = useCallback(
     (data: string) => {
@@ -259,6 +308,16 @@ export default function AddressPayReceiveModal({
               <Text fontSize="$sm" color="$textLight600" mb="$2" textAlign="center">
                 {t.subtitle}
               </Text>
+              {ownerId ? (
+                <Box bg="$backgroundLight50" borderRadius="$md" p="$2" mb="$2" width="100%">
+                  <Text fontSize="$2xs" color="$textLight500" textAlign="center">
+                    {identityKind === 'account' ? t.accountIdLabel : t.deviceIdLabel}
+                  </Text>
+                  <Text fontSize="$xs" color="$textLight800" fontWeight="$medium" textAlign="center" selectable>
+                    {ownerId}
+                  </Text>
+                </Box>
+              ) : null}
               {resolvedAddress ? (
                 <VStack space="xs" mb="$2" width="100%">
                   <Text fontSize="$xs" color="$textLight700" textAlign="center" selectable>
@@ -370,9 +429,18 @@ export default function AddressPayReceiveModal({
                   {qrError}
                 </Text>
               ) : userQrIntent === 'pay' && userQRValue ? (
-                <Box bg="$white" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200" mb="$3">
-                  <QRCode value={userQRValue} size={200} color={brand} backgroundColor="white" />
-                </Box>
+                <VStack space="sm" width="100%" alignItems="center" mb="$3">
+                  <Box bg="$white" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200">
+                    <QRCode value={userQRValue} size={200} color={brand} backgroundColor="white" />
+                  </Box>
+                  {isShowingCachedOfflineIdQr ? (
+                    <Box width="100%" p="$2" bg="#EFF6FF" borderRadius="$md" borderWidth={1} borderColor="#BFDBFE">
+                      <Text fontSize="$xs" color="#1D4ED8" textAlign="center">
+                        {t.offlineCachedIdQrHint}
+                      </Text>
+                    </Box>
+                  ) : null}
+                </VStack>
               ) : userQrIntent === 'receive' ? (
                 <VStack space="sm" width="100%" mb="$3">
                   <Text fontSize="$sm" fontWeight="$semibold" color="$textLight800" alignSelf="flex-start">

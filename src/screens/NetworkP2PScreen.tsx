@@ -45,6 +45,7 @@ import {
   setNostrFeedCache,
 } from '../services/nostrFeedCache';
 import {
+  fetchNostrAuthorWall,
   fetchNostrFeed,
   fetchNostrProfileByPubkey,
   filterDisplayableNostrFeedItems,
@@ -86,6 +87,7 @@ import { getAppTheme } from '../theme/appThemes';
 import { getNostrFeedSession, setNostrFeedSession, buildSessionCacheKey } from '../services/nostrFeedSession';
 import NostrFriendQrScanModal from '../components/NostrFriendQrScanModal';
 import CollapsibleBottomPanel from '../components/CollapsibleBottomPanel';
+import SocialLayerDrawer from '../components/SocialLayerDrawer';
 import {
   isCloudinaryConfigured,
   uploadMediaToCloudinary,
@@ -327,6 +329,50 @@ function RepostButton({
   );
 }
 
+/** Estilos fijos (sin variación por tema salvo color, que llega vía `palette`) — `styles` del
+ *  componente principal es local a NetworkP2PScreen (useMemo), no visible desde aquí. */
+const socialDrawerRowStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    marginBottom: 4,
+  },
+  icon: { fontSize: 20, width: 26, textAlign: 'center' },
+  label: { fontSize: 15, fontWeight: '500' },
+});
+
+function SocialDrawerRow({
+  icon,
+  label,
+  active,
+  palette,
+  onPress,
+}: {
+  icon: string;
+  label: string;
+  active?: boolean;
+  palette: SocialLayerColors;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[socialDrawerRowStyles.row, active && { backgroundColor: `${palette.accent}22` }]}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: !!active }}
+    >
+      <Text style={socialDrawerRowStyles.icon}>{icon}</Text>
+      <Text style={[socialDrawerRowStyles.label, { color: active ? palette.accent : palette.text }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function SaveButton({
   saved,
   baseStyle,
@@ -472,6 +518,14 @@ export default function NetworkP2PScreen() {
   /** Evita fetch con modo por defecto antes de leer AsyncStorage; permite hidratar el feed en caché. */
   const [nostrSocialPrefsReady, setNostrSocialPrefsReady] = useState(false);
   const [viewedAuthor, setViewedAuthor] = useState<NostrFeedItem | null>(null);
+  /** Reemplaza la barra inferior fija: mismas 6 acciones, ahora en un drawer lateral bajo demanda. */
+  const [socialDrawerOpen, setSocialDrawerOpen] = useState(false);
+  /** Muro (notas + reposts) de un usuario — el propio o el de cualquier autor de un post. */
+  const [wallPubkey, setWallPubkey] = useState<string | null>(null);
+  const [wallOwnerName, setWallOwnerName] = useState('');
+  const [wallItems, setWallItems] = useState<NostrFeedItem[]>([]);
+  const [wallLoading, setWallLoading] = useState(false);
+  const [wallError, setWallError] = useState<string | null>(null);
 
   const qrSharePayload = useMemo(
     () => (pubHex ? encodeNprofileQrPayload(pubHex) : ''),
@@ -894,6 +948,34 @@ export default function NetworkP2PScreen() {
     [loadFeed, t.reactionNeedsRelay, t.repostFail]
   );
 
+  const openWall = useCallback(
+    async (pubkey: string, ownerName: string) => {
+      setViewedAuthor(null);
+      setWallPubkey(pubkey);
+      setWallOwnerName(ownerName);
+      setWallItems([]);
+      setWallError(null);
+      setWallLoading(true);
+      try {
+        const pool = poolRef.current;
+        if (!pool) throw new Error('no pool');
+        const items = await fetchNostrAuthorWall(pool, DEFAULT_NOSTR_RELAYS, pubkey);
+        setWallItems(filterDisplayableNostrFeedItems(items));
+      } catch {
+        setWallError(t.wallLoadFail);
+      } finally {
+        setWallLoading(false);
+      }
+    },
+    [t.wallLoadFail]
+  );
+
+  const closeWall = useCallback(() => {
+    setWallPubkey(null);
+    setWallItems([]);
+    setWallError(null);
+  }, []);
+
   const toggleSave = useCallback((id: string) => {
     setSavedIds((prev) => {
       const next = new Set(prev);
@@ -1047,7 +1129,9 @@ export default function NetworkP2PScreen() {
     setProfileOpen(true);
   }, [localProfile, linkedDisplayName]);
 
-  const bottomPad = 56 + Math.max(insets.bottom, 8);
+  // Antes reservaba 56px extra para no tapar la barra inferior fija; ya no existe (ver
+  // SocialLayerDrawer), así que solo queda el inset de zona segura.
+  const bottomPad = Math.max(insets.bottom, 8);
   const headerTitle = feedTitle(feedMode, hashtagState, t);
   const tabIndicatorProgress = useSharedValue(feedMode === 'following' ? 1 : 0);
   useEffect(() => {
@@ -1287,6 +1371,14 @@ export default function NetworkP2PScreen() {
           accessibilityLabel={themeDef.isDark ? t.themeToggleToLight : t.themeToggleToDark}
           onPress={() => setAppTheme(themeDef.isDark ? 'light' : 'dark')}
         />
+        <Pressable
+          onPress={() => setSocialDrawerOpen(true)}
+          style={styles.menuBtn}
+          accessibilityRole="button"
+          accessibilityLabel={t.socialDrawerLabel}
+        >
+          <Text style={styles.menuIcon}>📡</Text>
+        </Pressable>
       </View>
 
       <View style={styles.feedTabsRow}>
@@ -1503,6 +1595,15 @@ export default function NetworkP2PScreen() {
               </Pressable>
               <Pressable
                 style={styles.authorDismissBtn}
+                onPress={() => {
+                  if (!viewedAuthor) return;
+                  void openWall(viewedAuthor.pubkey, viewedAuthor.name);
+                }}
+              >
+                <Text style={styles.authorDismissBtnText}>{t.viewPosts}</Text>
+              </Pressable>
+              <Pressable
+                style={styles.authorDismissBtn}
                 onPress={() => setViewedAuthor(null)}
               >
                 <Text style={styles.authorDismissBtnText}>{t.closeModal}</Text>
@@ -1510,6 +1611,41 @@ export default function NetworkP2PScreen() {
             </View>
           </View>
         ) : null}
+      </Modal>
+
+      <Modal visible={!!wallPubkey} transparent animationType="slide">
+        <View style={styles.composeBackdrop}>
+          <View
+            style={[
+              styles.composeCard,
+              { height: '82%', paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <View style={styles.bottomPanelHeader}>
+              <Text style={styles.composeTitle} numberOfLines={1}>
+                {wallOwnerName ? `${t.wallTitle} · ${wallOwnerName}` : t.wallTitle}
+              </Text>
+              <Pressable onPress={closeWall} hitSlop={10} accessibilityRole="button">
+                <Text style={styles.bottomPanelClose}>{t.closeModal}</Text>
+              </Pressable>
+            </View>
+            {wallLoading ? (
+              <ActivityIndicator style={{ marginTop: 24 }} color={palette.accent} />
+            ) : wallError ? (
+              <Text style={[styles.modalHint, { marginTop: 12 }]}>{wallError}</Text>
+            ) : wallItems.length === 0 ? (
+              <Text style={[styles.modalHint, { marginTop: 12 }]}>{t.wallEmpty}</Text>
+            ) : (
+              <FlatList
+                data={wallItems}
+                keyExtractor={(it) => it.id}
+                renderItem={renderPost}
+                extraData={[wallItems, reactingId, likedIds, repostingId, repostedIds, savedIds]}
+                style={{ flex: 1 }}
+              />
+            )}
+          </View>
+        </View>
       </Modal>
 
       <Pressable
@@ -1548,6 +1684,19 @@ export default function NetworkP2PScreen() {
               >
                 <Text style={styles.bottomPanelBtnText}>{t.goKyc}</Text>
               </Pressable>
+              {pubHex ? (
+                <Pressable
+                  style={[styles.bottomPanelBtn, styles.bottomPanelBtnSecondary]}
+                  onPress={() => {
+                    setBottomPanelOpen(false);
+                    void openWall(pubHex, displayNickname || t.nostrBarNoName);
+                  }}
+                >
+                  <Text style={[styles.bottomPanelBtnText, styles.bottomPanelBtnTextSecondary]}>
+                    {t.viewMyPosts}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 style={[styles.bottomPanelBtn, styles.bottomPanelBtnSecondary]}
                 onPress={() => {
@@ -1572,6 +1721,19 @@ export default function NetworkP2PScreen() {
               >
                 <Text style={styles.bottomPanelBtnText}>{t.goKyc}</Text>
               </Pressable>
+              {pubHex ? (
+                <Pressable
+                  style={[styles.bottomPanelBtn, styles.bottomPanelBtnSecondary]}
+                  onPress={() => {
+                    setBottomPanelOpen(false);
+                    void openWall(pubHex, displayNickname || t.nostrBarNoName);
+                  }}
+                >
+                  <Text style={[styles.bottomPanelBtnText, styles.bottomPanelBtnTextSecondary]}>
+                    {t.viewMyPosts}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 style={[styles.bottomPanelBtn, styles.bottomPanelBtnSecondary]}
                 onPress={() => {
@@ -1725,63 +1887,87 @@ export default function NetworkP2PScreen() {
           </Pressable>
       </CollapsibleBottomPanel>
 
-      <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-        <Pressable style={styles.navItem} onPress={() => navigation.navigate('Home')}>
-          <Text style={styles.navIcon}>⌂</Text>
-          <Text style={styles.navLabel}>{language === 'es' ? 'Inicio' : 'Home'}</Text>
-        </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={toggleKycPanel}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: bottomPanelOpen }}
-        >
-          <Text style={[styles.navIcon, bottomPanelOpen && styles.navIconActive]}>👤</Text>
-          <Text style={[styles.navLabel, bottomPanelOpen && { color: palette.accent }]}>
-            {language === 'es' ? 'Cuenta' : 'Account'}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={styles.navCenter}
-          onPress={() => navigation.navigate('Wallet')}
-        >
-          <Text style={styles.navCenterIcon}>⚡</Text>
-        </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={toggleIdentityPanel}
-          accessibilityRole="button"
-          accessibilityLabel={t.nostrActionsRowLabel}
-          accessibilityState={{ expanded: nostrActionsExpanded }}
-        >
-          <Text style={[styles.navIcon, nostrActionsExpanded && styles.navIconActive]}>◔</Text>
-          <Text style={[styles.navLabel, nostrActionsExpanded && { color: palette.accent }]}>
-            Nostr
-          </Text>
-        </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={toggleEmailDexPanel}
-          accessibilityRole="button"
-          accessibilityLabel={t.emailDexPanelTitle}
-          accessibilityState={{ expanded: emailDexPanelOpen }}
-        >
-          <Text style={[styles.navIcon, emailDexPanelOpen && styles.navIconActive]}>✉</Text>
-          <Text style={[styles.navLabel, emailDexPanelOpen && { color: palette.accent }]}>Mail</Text>
-        </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={toggleConfigPanel}
-          accessibilityRole="button"
-          accessibilityLabel={t.socialConfigPanelTitle}
-          accessibilityState={{ expanded: configPanelOpen }}
-        >
-          <Text style={[styles.navIcon, configPanelOpen && styles.navIconActive]}>◎</Text>
-          <Text style={[styles.navLabel, configPanelOpen && { color: palette.accent }]}>
-            {language === 'es' ? 'Config' : 'Config'}
-          </Text>
-        </Pressable>
-      </View>
+      <SocialLayerDrawer
+        visible={socialDrawerOpen}
+        onClose={() => setSocialDrawerOpen(false)}
+        backgroundColor={palette.surface}
+      >
+        <View style={[styles.socialDrawerInner, { paddingTop: insets.top + 16, paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={styles.socialDrawerHeader}>
+            <Text style={[styles.socialDrawerTitle, { color: palette.text }]}>{t.title}</Text>
+            <Pressable onPress={() => setSocialDrawerOpen(false)} hitSlop={10} accessibilityRole="button">
+              <Text style={[styles.socialDrawerClose, { color: palette.muted }]}>{t.closeModal}</Text>
+            </Pressable>
+          </View>
+          <SocialDrawerRow
+            palette={palette}
+            icon="⌂"
+            label={language === 'es' ? 'Inicio' : 'Home'}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              navigation.navigate('Home');
+            }}
+          />
+          <SocialDrawerRow
+            palette={palette}
+            icon="🎟️"
+            label={language === 'es' ? 'Promociones' : 'Promotions'}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              navigation.navigate('Home', { scrollToPromotions: true });
+            }}
+          />
+          <SocialDrawerRow
+            palette={palette}
+            icon="👤"
+            label={language === 'es' ? 'Cuenta' : 'Account'}
+            active={bottomPanelOpen}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              toggleKycPanel();
+            }}
+          />
+          <SocialDrawerRow
+            palette={palette}
+            icon="⚡"
+            label={language === 'es' ? 'Billetera' : 'Wallet'}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              navigation.navigate('Wallet');
+            }}
+          />
+          <SocialDrawerRow
+            palette={palette}
+            icon="◔"
+            label="Nostr"
+            active={nostrActionsExpanded}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              toggleIdentityPanel();
+            }}
+          />
+          <SocialDrawerRow
+            palette={palette}
+            icon="✉"
+            label="Mail"
+            active={emailDexPanelOpen}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              toggleEmailDexPanel();
+            }}
+          />
+          <SocialDrawerRow
+            palette={palette}
+            icon="◎"
+            label="Config"
+            active={configPanelOpen}
+            onPress={() => {
+              setSocialDrawerOpen(false);
+              toggleConfigPanel();
+            }}
+          />
+        </View>
+      </SocialLayerDrawer>
 
       <Modal visible={filterOpen} transparent animationType="fade">
         <Pressable style={styles.modalBackdrop} onPress={() => setFilterOpen(false)}>
@@ -2436,35 +2622,15 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
   bottomPanelConfigSettingsBtn: {
     marginBottom: 0,
   },
-  bottomNav: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+  socialDrawerInner: { flex: 1, paddingHorizontal: 16 },
+  socialDrawerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingTop: 8,
-    backgroundColor: c.bg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.line,
-    zIndex: 21,
+    justifyContent: 'space-between',
+    marginBottom: 16,
   },
-  navItem: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 4, alignItems: 'center' },
-  navIcon: { color: c.muted, fontSize: 20 },
-  navIconActive: { color: c.accent },
-  navLabel: { color: c.muted, fontSize: 9, marginTop: 2, textAlign: 'center' },
-  navCenter: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: c.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  navCenterIcon: { color: c.text, fontSize: 22 },
+  socialDrawerTitle: { fontSize: 20, fontWeight: '700' },
+  socialDrawerClose: { fontSize: 14 },
   qrScreenBg: { flex: 1 },
   qrScreenOverlay: {
     flex: 1,

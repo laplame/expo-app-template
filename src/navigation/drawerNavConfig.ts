@@ -15,7 +15,10 @@ export type DrawerNavItem = {
 };
 
 export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
-  { id: 'dash-user', titleEn: 'User panel', titleEs: 'Panel usuario', screen: 'UserDashboard', icon: '👤', permission: 'home' },
+  // 'dash-user' (Panel usuario → UserDashboard) se quitó del menú: solo eran 2 tarjetas
+  // (saldo LUXAE, estado KYC) ya visibles en Home/NYC, y 4 botones a pantallas que ya están
+  // listadas por separado en este mismo drawer (Home, NYC, Wallet, InfluencersList). La
+  // pantalla y la ruta siguen en el código por si se quiere reusar más adelante.
   { id: '1', titleEn: 'Home', titleEs: 'Inicio', screen: 'Home', icon: '🏠', permission: 'home' },
   { id: '1b', titleEn: 'Coupons', titleEs: 'Cupones', screen: 'Home', params: { scrollToPromotions: true }, icon: '🎟️', permission: 'home' },
   { id: '2', titleEn: 'Mall & Order', titleEs: 'Tienda · Pedir', screen: 'MallOrder', icon: '🛒', permission: 'home' },

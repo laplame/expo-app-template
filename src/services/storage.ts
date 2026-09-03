@@ -34,6 +34,12 @@ const KEYS = {
   SETTINGS_APP_BACKGROUND_URI: '@link4deal/settings_app_background_uri',
   /** Verificación KYB (negocio) aprobada; permite ver direcciones completas como el KYC. */
   KYB_VERIFIED: '@link4deal/kyb_verified',
+  /** Saldo LUXAE nominal confirmado por servidor (canjes de cupón); cache para mostrar sin red. */
+  REMOTE_LUXAE_BALANCE_CACHE: '@link4deal/remote_luxae_balance_cache',
+  /** QR de cupón ya emitido por servidor, cacheado por promotionId para mostrarlo sin red. */
+  DISCOUNT_QR_CACHE: '@link4deal/discount_qr_cache',
+  /** QR de identificación ("Tu identificación") ya emitido por servidor, para mostrarlo sin red. */
+  IDENTITY_QR_CACHE: '@link4deal/identity_qr_cache',
 } as const;
 
 const WHATSAPP_KYC_REQUIRED = process.env.EXPO_PUBLIC_KYC_WHATSAPP_REQUIRED === 'true';
@@ -756,6 +762,26 @@ export async function setLuxaeBalance(amount: number): Promise<void> {
   }
 }
 
+/** Último saldo LUXAE nominal confirmado por servidor (canjes de cupón), cacheado para poder mostrarlo sin red. */
+export async function getRemoteLuxaeBalanceCache(): Promise<number> {
+  try {
+    const v = await AsyncStorage.getItem(KEYS.REMOTE_LUXAE_BALANCE_CACHE);
+    if (v == null) return 0;
+    const n = parseFloat(v);
+    return Number.isNaN(n) ? 0 : Math.max(0, n);
+  } catch {
+    return 0;
+  }
+}
+
+export async function setRemoteLuxaeBalanceCache(amount: number): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.REMOTE_LUXAE_BALANCE_CACHE, String(Math.max(0, amount)));
+  } catch {
+    // ignore
+  }
+}
+
 /** Si ya se otorgó el bono de bienvenida (25 unidades LUXAE) por completar KYC. */
 export async function getWelcomeBonusGranted(): Promise<boolean> {
   try {
@@ -859,6 +885,79 @@ export async function appendWalletLedgerEntry(
     };
     const next = [row, ...prev.filter((p) => p.id !== row.id)].slice(0, WALLET_LEDGER_MAX);
     await AsyncStorage.setItem(KEYS.WALLET_LEDGER, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export interface CachedDiscountQr {
+  qrValue: string;
+  expiresAtMs: number;
+  luxaesRedeemed: number | null;
+}
+
+type DiscountQrCacheMap = Record<string, CachedDiscountQr>;
+
+async function readDiscountQrCacheMap(): Promise<DiscountQrCacheMap> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.DISCOUNT_QR_CACHE);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as DiscountQrCacheMap;
+  } catch {
+    return {};
+  }
+}
+
+/** QR de cupón ya emitido por servidor (firmado), cacheado para poder mostrarlo sin red hasta que expire. */
+export async function getCachedDiscountQr(promotionId: string): Promise<CachedDiscountQr | null> {
+  const map = await readDiscountQrCacheMap();
+  const entry = map[promotionId];
+  if (!entry || typeof entry.qrValue !== 'string' || !entry.qrValue.trim()) return null;
+  if (typeof entry.expiresAtMs !== 'number' || !Number.isFinite(entry.expiresAtMs)) return null;
+  return entry;
+}
+
+export async function setCachedDiscountQr(promotionId: string, entry: CachedDiscountQr): Promise<void> {
+  try {
+    const map = await readDiscountQrCacheMap();
+    map[promotionId] = entry;
+    await AsyncStorage.setItem(KEYS.DISCOUNT_QR_CACHE, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export interface CachedIdentityQr {
+  qrValue: string;
+  expiresAtMs: number;
+  /** userId (cuenta) o deviceId (invitado) vigente cuando se emitió — evita mostrar un QR de otra identidad tras iniciar/cerrar sesión. */
+  ownerId: string;
+  kind: 'account' | 'guest';
+}
+
+/** QR de "Tu identificación" ya emitido por servidor, cacheado para poder mostrarlo sin red hasta que expire. */
+export async function getCachedIdentityQr(): Promise<CachedIdentityQr | null> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.IDENTITY_QR_CACHE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entry = parsed as CachedIdentityQr;
+    if (typeof entry.qrValue !== 'string' || !entry.qrValue.trim()) return null;
+    if (typeof entry.expiresAtMs !== 'number' || !Number.isFinite(entry.expiresAtMs)) return null;
+    if (typeof entry.ownerId !== 'string' || !entry.ownerId) return null;
+    if (entry.kind !== 'account' && entry.kind !== 'guest') return null;
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+export async function setCachedIdentityQr(entry: CachedIdentityQr): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.IDENTITY_QR_CACHE, JSON.stringify(entry));
   } catch {
     // ignore
   }

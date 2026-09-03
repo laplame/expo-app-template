@@ -1,5 +1,5 @@
 import type { Event } from 'nostr-tools';
-import { SimplePool } from 'nostr-tools';
+import { SimplePool, nip18 } from 'nostr-tools';
 import type { NostrFeedItem } from '../types/nostrFeed';
 import type { NostrFeedMode } from './nostrSocialStorage';
 
@@ -144,79 +144,25 @@ function stripListedImageUrls(text: string, imageUrls: string[]): string {
 }
 
 /**
- * Algunos relays o apps publican kind:1 con JSON de sistema (presencia, métricas).
- * No son “posts” legibles: los ocultamos del feed social.
+ * Algunos relays o apps publican kind:1 con JSON de sistema (presencia, métricas, estado de una
+ * app de salas, listas de proxies…). No son "posts" legibles: los ocultamos del feed social.
+ *
+ * Antes esto se decidía con una lista de tipos conocidos (zone_presence, telemetry, heartbeat,
+ * "room", …) que crecía cada vez que aparecía una app nueva publicando JSON distinto — siempre un
+ * caso detrás (visto en vivo: primero "room", después {"proxies":[],"updated":…} sin ni siquiera
+ * un campo `type`). Un post social real casi nunca es *solo* un objeto JSON de punta a punta, así
+ * que ahora se oculta cualquier nota kind:1 cuyo contenido completo, ya sin espacios, sea JSON
+ * válido — sin importar qué campos traiga.
  */
-const HIDDEN_JSON_NOTE_TYPES = new Set([
-  'zone_presence',
-  'telemetry',
-  'heartbeat',
-  'device_metrics',
-  'service_status',
-  'swarm_identity_record',
-  /** Puerta de enlace / NVR u otros clientes que publican solicitudes firmadas como texto. */
-  'gateway_grant_request',
-]);
-
-function jsonLooksLikeMachineNote(j: Record<string, unknown>): boolean {
-  if (typeof j.type === 'string' && HIDDEN_JSON_NOTE_TYPES.has(j.type)) return true;
-  if (j.kind === 30078) return true;
-  if (typeof j.type === 'string') {
-    const t = j.type.toLowerCase();
-    if (t.startsWith('swarm_') || t.endsWith('_identity_record')) return true;
-    if (t.startsWith('gateway_') && (t.endsWith('_request') || t.endsWith('_response'))) return true;
-  }
-  /** Patrón gateway/NVR: `gw-grant-…` + service + action (no son posts sociales). */
-  if (
-    typeof j.requestId === 'string' &&
-    /^gw-grant-/i.test(j.requestId) &&
-    typeof j.service === 'string' &&
-    typeof j.action === 'string'
-  ) {
-    return true;
-  }
-  return false;
-}
-
 function isNonDisplayableKind1Content(content: string): boolean {
   const t = content.trim();
   if (t.length < 12 || !t.startsWith('{') || !t.endsWith('}')) return false;
-  let j: Record<string, unknown>;
   try {
-    j = JSON.parse(t) as Record<string, unknown>;
+    const j: unknown = JSON.parse(t);
+    return j != null && typeof j === 'object' && !Array.isArray(j);
   } catch {
     return false;
   }
-  if (!j || typeof j !== 'object') return false;
-  if (jsonLooksLikeMachineNote(j)) return true;
-  if (
-    typeof j.zone === 'string' &&
-    typeof j.devicePk === 'string' &&
-    Array.isArray(j.relays)
-  ) {
-    return true;
-  }
-  if (
-    j.metrics != null &&
-    typeof j.metrics === 'object' &&
-    typeof j.serviceVersion === 'string' &&
-    typeof j.releaseChannel === 'string'
-  ) {
-    return true;
-  }
-  /** JSON embebido en `content` (p. ej. replaceable con string escapado). */
-  if (typeof j.content === 'string') {
-    const innerRaw = j.content.trim();
-    if (innerRaw.startsWith('{') && innerRaw.endsWith('}')) {
-      try {
-        const inner = JSON.parse(innerRaw) as Record<string, unknown>;
-        if (inner && typeof inner === 'object' && jsonLooksLikeMachineNote(inner)) return true;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return false;
 }
 
 type Profile = { name?: string; picture?: string; nip05?: string };
@@ -396,6 +342,107 @@ export async function fetchReactionCounts(
 
 export function filterDisplayableNostrFeedItems(items: NostrFeedItem[]): NostrFeedItem[] {
   return items.filter((it) => it.kind !== 1 || !isNonDisplayableKind1Content(it.content));
+}
+
+/**
+ * Muro de un usuario: sus notas propias (kind:1) + lo que ha reposteado (kind:6), en un solo
+ * feed cronológico. No existía ninguna forma de ver "esto ha publicado/reposteado X" — ni el
+ * propio perfil ni el de nadie más — así que esto reemplaza esa ausencia por completo.
+ *
+ * Cada repost se resuelve con nip18.getRepostedEvent (contenido embebido, NIP-18) y, si el
+ * cliente que lo publicó no lo embebió, se busca el evento original por el puntero `e` en los
+ * relays. El item resultante usa el contenido de la nota ORIGINAL, pero el autor mostrado (avatar
+ * y nombre) es el DUEÑO DEL MURO — `repostOf.name` lleva el autor original, igual que ya esperaba
+ * el render existente en NetworkP2PScreen (banner "· repost").
+ */
+export async function fetchNostrAuthorWall(
+  pool: SimplePool,
+  relays: string[],
+  pubkey: string,
+  opts?: { limit?: number }
+): Promise<NostrFeedItem[]> {
+  const limit = opts?.limit ?? 60;
+
+  const events = await pool.querySync(relays, {
+    kinds: [1, 6],
+    authors: [pubkey],
+    limit,
+  });
+
+  const notes = events.filter(
+    (ev) => ev.kind === 1 && !isNonDisplayableKind1Content(ev.content)
+  );
+  const reposts = events.filter((ev) => ev.kind === 6);
+
+  // Reposts sin el evento original embebido (clientes que solo mandan el puntero `e`/`p`).
+  const embedded = new Map<string, Event>();
+  const missingIds: string[] = [];
+  for (const r of reposts) {
+    const inner = nip18.getRepostedEvent(r, { skipVerification: true });
+    if (inner) {
+      embedded.set(r.id, inner);
+    } else {
+      const pointer = nip18.getRepostedEventPointer(r);
+      if (pointer) missingIds.push(pointer.id);
+    }
+  }
+  if (missingIds.length) {
+    const fetched = await pool.querySync(relays, { ids: [...new Set(missingIds)] });
+    const byId = new Map(fetched.map((e) => [e.id, e]));
+    for (const r of reposts) {
+      if (embedded.has(r.id)) continue;
+      const pointer = nip18.getRepostedEventPointer(r);
+      const original = pointer ? byId.get(pointer.id) : undefined;
+      if (original) embedded.set(r.id, original);
+    }
+  }
+
+  const resolvedReposts = reposts
+    .map((r) => ({ repostEvent: r, original: embedded.get(r.id) }))
+    .filter(
+      (x): x is { repostEvent: Event; original: Event } =>
+        x.original != null && !isNonDisplayableKind1Content(x.original.content)
+    );
+
+  const authorPubkeys = [
+    pubkey,
+    ...new Set(resolvedReposts.map((x) => x.original.pubkey)),
+  ];
+  const profiles = new Map<string, Profile>();
+  const profEvents = await pool.querySync(relays, { kinds: [0], authors: authorPubkeys });
+  for (const pe of profEvents) {
+    profiles.set(pe.pubkey, parseProfile(pe));
+  }
+
+  const ownNoteIds = notes.map((n) => n.id);
+  const originalIds = resolvedReposts.map((x) => x.original.id);
+  const reactionCounts = await fetchReactionCounts(pool, relays, [...ownNoteIds, ...originalIds]);
+
+  const ownItems = notes.map((ev) =>
+    mapNoteWithProfiles(ev, profiles, { likes: reactionCounts.get(ev.id) ?? 0, reposts: 0 })
+  );
+
+  const repostItems = resolvedReposts.map(({ repostEvent, original }) => {
+    const item = mapNoteWithProfiles(original, profiles, {
+      likes: reactionCounts.get(original.id) ?? 0,
+      reposts: 0,
+    });
+    const wallOwnerProfile = profiles.get(pubkey) ?? {};
+    return {
+      ...item,
+      id: repostEvent.id,
+      createdAt: repostEvent.created_at,
+      pubkey,
+      name: displayName(pubkey, wallOwnerProfile),
+      avatarUrl: wallOwnerProfile.picture,
+      nip05: wallOwnerProfile.nip05,
+      verified: Boolean(wallOwnerProfile.nip05 && wallOwnerProfile.nip05.includes('@')),
+      repostOf: { name: displayName(original.pubkey, profiles.get(original.pubkey) ?? {}) },
+      sourceEvent: original,
+    };
+  });
+
+  return [...ownItems, ...repostItems].sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export function mergeFeedWithSeed(

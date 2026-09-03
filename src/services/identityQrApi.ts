@@ -24,6 +24,7 @@ export interface CreateIdentityQrResponse {
   /** 'account' si el servidor validó una sesión real; 'guest' si solo hay deviceId. */
   kind?: 'account' | 'guest';
   userId?: string;
+  ttlSeconds?: number;
   message?: string;
 }
 
@@ -70,6 +71,7 @@ export async function createIdentityQr(
       qrValue: typeof json?.qrValue === 'string' ? json.qrValue : undefined,
       kind: json?.kind === 'account' ? 'account' : json?.kind === 'guest' ? 'guest' : undefined,
       userId: typeof json?.userId === 'string' ? json.userId : undefined,
+      ttlSeconds: typeof json?.ttlSeconds === 'number' && Number.isFinite(json.ttlSeconds) ? json.ttlSeconds : undefined,
       message: json?.message,
     };
   } catch (e: any) {

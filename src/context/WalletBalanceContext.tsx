@@ -11,8 +11,12 @@ import {
   getThreeFieldsBonusGranted,
   setThreeFieldsBonusGranted,
   appendWalletLedgerEntry,
+  getRemoteLuxaeBalanceCache,
+  setRemoteLuxaeBalanceCache,
 } from '../services/storage';
 import type { WalletLedgerKind } from '../services/storage';
+import { fetchRemoteWalletBalance } from '../services/walletBalanceApi';
+import { getOrCreateDeviceId } from '../services/deviceIdentity';
 
 const USD_TO_MXN = 17;
 
@@ -88,6 +92,8 @@ interface WalletBalanceContextData {
   luxaeHydrated: boolean;
   /** Relee AsyncStorage y actualiza estado (encadenado con mutaciones para idempotencia). */
   refreshLuxaeBalance: () => Promise<number>;
+  /** Consulta el saldo nominal confirmado por servidor (canjes de cupón) y lo suma a `luxaeBalance`. */
+  refreshRemoteLuxaeBalance: () => Promise<number>;
 }
 
 export interface WalletBalanceContextValue extends WalletBalanceContextData {
@@ -106,6 +112,8 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   const [error, setError] = useState<string | null>(null);
   const [luxaeBalance, setLuxaeBalanceState] = useState(0);
   const [luxaeHydrated, setLuxaeHydrated] = useState(false);
+  /** Saldo nominal LUXAE confirmado por servidor (canjes de cupón); se suma al local en `luxaeBalance`. */
+  const [remoteLuxaeBalance, setRemoteLuxaeBalanceState] = useState(0);
 
   /** Cola FIFO: todas las lecturas/escrituras del saldo LUXAE pasan aquí para evitar carreras RMW. */
   const luxaeOpsTailRef = useRef(Promise.resolve<void>(undefined));
@@ -142,6 +150,32 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     };
   }, [runLuxaeExclusive]);
 
+  const refreshRemoteLuxaeBalance = useCallback(async (): Promise<number> => {
+    const deviceId = await getOrCreateDeviceId();
+    const res = await fetchRemoteWalletBalance(deviceId).catch(() => null);
+    if (res && res.ok && typeof res.balance === 'number') {
+      setRemoteLuxaeBalanceState(res.balance);
+      await setRemoteLuxaeBalanceCache(res.balance);
+      return res.balance;
+    }
+    // Sin red o error del servidor: se conserva el último saldo remoto conocido (no se pone a 0).
+    const cached = await getRemoteLuxaeBalanceCache();
+    setRemoteLuxaeBalanceState(cached);
+    return cached;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const cached = await getRemoteLuxaeBalanceCache();
+      if (!cancelled) setRemoteLuxaeBalanceState(cached);
+    })();
+    refreshRemoteLuxaeBalance().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshRemoteLuxaeBalance]);
+
   const fetchPrices = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -162,10 +196,13 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      if (nextState === 'active') refreshLuxaeBalance().catch(() => {});
+      if (nextState === 'active') {
+        refreshLuxaeBalance().catch(() => {});
+        refreshRemoteLuxaeBalance().catch(() => {});
+      }
     });
     return () => sub.remove();
-  }, [refreshLuxaeBalance]);
+  }, [refreshLuxaeBalance, refreshRemoteLuxaeBalance]);
 
   const grantWelcomeBonus = useCallback(async (): Promise<boolean> => {
     return runLuxaeExclusive(async () => {
@@ -269,7 +306,8 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       ...(prices ?? MOCK_PRICES_USD),
       luxae: { usd: LUXAE_PRICE_USD },
     };
-    const totalUsd = computeTotalUsd(pricesForCalculation, luxaeBalance);
+    const combinedLuxaeBalance = luxaeBalance + remoteLuxaeBalance;
+    const totalUsd = computeTotalUsd(pricesForCalculation, combinedLuxaeBalance);
     return {
       prices,
       loading,
@@ -277,13 +315,14 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       refetch: fetchPrices,
       pricesForCalculation,
       totalUsd,
-      luxaeBalance,
+      luxaeBalance: combinedLuxaeBalance,
       grantWelcomeBonus,
       grantThreeFieldsBonus,
       addLuxaeBalance,
       subtractLuxaeBalance,
       luxaeHydrated,
       refreshLuxaeBalance,
+      refreshRemoteLuxaeBalance,
     };
   }, [
     prices,
@@ -291,12 +330,14 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     error,
     fetchPrices,
     luxaeBalance,
+    remoteLuxaeBalance,
     grantWelcomeBonus,
     grantThreeFieldsBonus,
     addLuxaeBalance,
     subtractLuxaeBalance,
     luxaeHydrated,
     refreshLuxaeBalance,
+    refreshRemoteLuxaeBalance,
   ]);
 
   return (
@@ -332,6 +373,7 @@ export function useWalletBalance(): WalletBalanceContextValue {
       subtractLuxaeBalance: async () => 0,
       luxaeHydrated: true,
       refreshLuxaeBalance: async () => 0,
+      refreshRemoteLuxaeBalance: async () => 0,
     };
   }
   const totalDisplay = currency === 'MXN' ? ctx.totalUsd * USD_TO_MXN : ctx.totalUsd;

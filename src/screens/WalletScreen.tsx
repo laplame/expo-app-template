@@ -90,6 +90,7 @@ export default function WalletScreen() {
     pricesForCalculation,
     luxaeBalance,
     refreshLuxaeBalance,
+    refreshRemoteLuxaeBalance,
     luxaeHydrated,
   } = useWalletBalance();
 
@@ -220,6 +221,7 @@ export default function WalletScreen() {
       refreshVerificationAccess();
       notifyWalletScreenFocused();
       refreshLuxaeBalance().catch(() => {});
+      refreshRemoteLuxaeBalance().catch(() => {});
       loadWalletAndBalance();
       loadLedger();
     }, [
@@ -228,6 +230,7 @@ export default function WalletScreen() {
       notifyWalletScreenFocused,
       refreshVerificationAccess,
       refreshLuxaeBalance,
+      refreshRemoteLuxaeBalance,
     ])
   );
 

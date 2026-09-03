@@ -54,6 +54,8 @@ import {
   setCachedPromotions,
   getWalletAddresses,
   appendWalletLedgerEntry,
+  getCachedDiscountQr,
+  setCachedDiscountQr,
 } from '../services/storage';
 import type { PreferredMall } from '../services/storage';
 import {
@@ -145,6 +147,8 @@ function getIndexTranslations(language: 'en' | 'es') {
       luxaeRedeemBadge: 'Luxae a redimir',
       localBackupQrHint:
         'Respaldo sin firma del servidor. Usa el código alfanumérico o vuelve a generar con red para un QR verificable.',
+      offlineCachedQrHint:
+        'Mostrando tu cupón guardado (sin conexión). Sigue siendo válido para canjear en tienda.',
       validFor: 'Válido por',
       smartContractAddress: 'Smart contract',
       contactWhatsApp: 'Contactar por WhatsApp',
@@ -252,6 +256,8 @@ function getIndexTranslations(language: 'en' | 'es') {
     luxaeRedeemBadge: 'Luxae to redeem',
     localBackupQrHint:
       'Offline backup without server signature. Use the alphanumeric code or regenerate online for a verifiable QR.',
+    offlineCachedQrHint:
+      'Showing your saved coupon (offline). Still valid to redeem in-store.',
     validFor: 'Valid for',
     smartContractAddress: 'Smart contract',
     contactWhatsApp: 'Contact via WhatsApp',
@@ -299,9 +305,6 @@ export default function HomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'Home'>>();
   const insets = useSafeAreaInsets();
   const route = useRoute<RouteProp<RootStackParamList, 'Home'>>();
-  // Tipo ensanchado a propósito: route.name se infiere como el literal "Home" (por el genérico de
-  // useRoute arriba), pero currentRoute se compara contra otras rutas más abajo (barra inferior).
-  const currentRoute: string = route.name ?? 'Home';
   // El <ScrollView ref={...}> renderizado más abajo es el de gluestack (forwardRef sobre el de
   // React Native), de ahí .scrollTo más abajo. El .d.ts de gluestack declara `ref` como
   // `Ref<typeof ScrollView>` (el tipo del propio componente, no de su instancia) — no hay forma
@@ -338,6 +341,8 @@ export default function HomeScreen() {
   const [qrIssueError, setQrIssueError] = useState<string | null>(null);
   const [qrWarning, setQrWarning] = useState<string | null>(null);
   const [redirectToUrl, setRedirectToUrl] = useState<string | null>(null);
+  /** true si el QR mostrado viene de la caché local (sin red) en vez de recién emitido por el servidor. */
+  const [isShowingCachedOfflineQr, setIsShowingCachedOfflineQr] = useState(false);
   const [specialProducts, setSpecialProducts] = useState<ApiPromotionDoc[]>([]);
   const [promosLoading, setPromosLoading] = useState(true);
   const [promosError, setPromosError] = useState<string | null>(null);
@@ -662,6 +667,21 @@ export default function HomeScreen() {
     setQrSecondsLeft(null);
     setRedirectToUrl(null);
     setCouponLuxaesRedeemed(null);
+    setIsShowingCachedOfflineQr(false);
+
+    /** Sin red o error del backend: si hay un QR real (firmado por servidor) cacheado y aún
+     *  vigente para este mismo cupón, se muestra en vez del error — nunca se fabrica nada aquí. */
+    const tryShowCachedQr = async (): Promise<boolean> => {
+      const cached = await getCachedDiscountQr(redeemedProduct.id);
+      if (!cached || cached.expiresAtMs <= Date.now()) return false;
+      setSecureRedeemCode(cached.qrValue);
+      setQrIssueState('ready');
+      setQrSecondsLeft(Math.max(0, Math.round((cached.expiresAtMs - Date.now()) / 1000)));
+      setCouponLuxaesRedeemed(cached.luxaesRedeemed ?? null);
+      setQrWarning(null);
+      setIsShowingCachedOfflineQr(true);
+      return true;
+    };
 
     let clientLatitude: number | undefined;
     let clientLongitude: number | undefined;
@@ -732,6 +752,11 @@ export default function HomeScreen() {
               : null;
         setCouponLuxaesRedeemed(luxPct != null ? luxPct : null);
         setQrWarning(res.fallback ? (res.message ?? null) : null);
+        void setCachedDiscountQr(redeemedProduct.id, {
+          qrValue: res.qrValue,
+          expiresAtMs: Date.now() + ttl * 1000,
+          luxaesRedeemed: luxPct,
+        });
         void appendWalletLedgerEntry({
           id: `wl_coupon_${redeemedProduct.id}_${String(res.qrValue).slice(0, 40)}`,
           kind: 'redemption',
@@ -745,10 +770,12 @@ export default function HomeScreen() {
         }).catch(() => {});
         return;
       }
+      if (await tryShowCachedQr()) return;
       setSecureRedeemCode('');
       setQrIssueState('error');
       setQrIssueError(res.message ?? null);
     } catch {
+      if (await tryShowCachedQr()) return;
       setSecureRedeemCode('');
       setQrIssueState('error');
       setQrIssueError('Network error');
@@ -871,7 +898,7 @@ export default function HomeScreen() {
           ref={mainScrollRef as any}
           flex={1}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 80 + Math.max(0, insets.bottom - 8) }}
+          contentContainerStyle={{ paddingBottom: 24 + insets.bottom }}
         >
           <VStack space="md" px="$4" pt="$4">
           <VStack space="xs">
@@ -1219,65 +1246,6 @@ export default function HomeScreen() {
       </ScrollView>
       </ImageBackground>
 
-      {/* Bottom Navigation Bar */}
-      <Box
-        position="absolute"
-        bottom={0}
-        left={0}
-        right={0}
-        bg="$white"
-        borderTopWidth={1}
-        borderTopColor="$borderLight200"
-        px="$4"
-        pt="$2"
-        // `safeAreaBottom` no es un prop real de gluestack Box — se ignoraba en silencio y la
-        // barra nunca respetaba el inset inferior (home indicator / gesture bar).
-        pb={Math.max(8, insets.bottom)}
-      >
-        <HStack justifyContent="space-around" alignItems="center">
-          <Pressable onPress={() => (navigation as any).navigate('Home')} $pressed={{ opacity: 0.7 }}>
-            <VStack alignItems="center" space="xs">
-              <Text fontSize="$xl">🏠</Text>
-              <Text fontSize="$xs" color={currentRoute === 'Home' ? brand : '$textLight500'} fontWeight={currentRoute === 'Home' ? '$semibold' : '$normal'}>
-                {t.home}
-              </Text>
-            </VStack>
-          </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('Home')} $pressed={{ opacity: 0.7 }}>
-            <VStack alignItems="center" space="xs">
-              <Text fontSize="$xl" opacity={currentRoute === 'Home' ? 1 : 0.5}>☕</Text>
-              <Text fontSize="$xs" color={currentRoute === 'Home' ? brand : '$textLight500'}>
-                {t.order}
-              </Text>
-            </VStack>
-          </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('Wallet')} $pressed={{ opacity: 0.7 }}>
-            <VStack alignItems="center" space="xs">
-              <Text fontSize="$xl" opacity={currentRoute === 'Wallet' ? 1 : 0.5}>💳</Text>
-              <Text fontSize="$xs" color={currentRoute === 'Wallet' ? brand : '$textLight500'}>
-                {t.wallet}
-              </Text>
-            </VStack>
-          </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('PromotionsMap')} $pressed={{ opacity: 0.7 }}>
-            <VStack alignItems="center" space="xs">
-              <Text fontSize="$xl" opacity={currentRoute === 'PromotionsMap' ? 1 : 0.5}>❤️</Text>
-              <Text fontSize="$xs" color={currentRoute === 'PromotionsMap' ? brand : '$textLight500'}>
-                {t.favorite}
-              </Text>
-            </VStack>
-          </Pressable>
-          <Pressable onPress={() => (navigation as any).navigate('Settings')} $pressed={{ opacity: 0.7 }}>
-            <VStack alignItems="center" space="xs">
-              <Text fontSize="$xl" opacity={currentRoute === 'Settings' ? 1 : 0.5}>👤</Text>
-              <Text fontSize="$xs" color={currentRoute === 'Settings' ? brand : '$textLight500'}>
-                {t.profile}
-              </Text>
-            </VStack>
-          </Pressable>
-        </HStack>
-      </Box>
-
       {/* Discount QR modal: título y mensaje según estado; detalles de la promoción siempre visibles */}
       <Modal
         visible={!!redeemedProduct}
@@ -1389,6 +1357,13 @@ export default function HomeScreen() {
                       {redeemedProduct.referralCode}
                     </Text>
                   </Box>
+                  {isShowingCachedOfflineQr ? (
+                    <Box width="100%" mb="$3" p="$2" bg="#EFF6FF" borderRadius="$md" borderWidth={1} borderColor="#BFDBFE">
+                      <Text fontSize="$xs" color="#1D4ED8" textAlign="center">
+                        {t.offlineCachedQrHint}
+                      </Text>
+                    </Box>
+                  ) : null}
                   {isLocalBackupDiscountQr ? (
                     <Box width="100%" mb="$3" p="$2" bg="#FFFBEB" borderRadius="$md" borderWidth={1} borderColor="#FDE68A">
                       <Text fontSize="$xs" color="#92400E" textAlign="center">

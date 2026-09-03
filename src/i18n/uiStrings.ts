@@ -311,6 +311,12 @@ export function getNetworkP2PStrings(lang: UiLanguage) {
       follow: 'Seguir',
       unfollow: 'Dejar de seguir',
       closeModal: 'Cerrar',
+      viewPosts: 'Ver publicaciones',
+      viewMyPosts: 'Ver mis publicaciones',
+      wallTitle: 'Publicaciones',
+      wallEmpty: 'Sin publicaciones ni reposts todavía.',
+      wallLoadFail: 'No se pudo cargar el muro.',
+      socialDrawerLabel: 'Abrir menú de Social Layer',
     };
   }
   return {
@@ -439,6 +445,12 @@ export function getNetworkP2PStrings(lang: UiLanguage) {
     follow: 'Follow',
     unfollow: 'Unfollow',
     closeModal: 'Close',
+    viewPosts: 'View posts',
+    viewMyPosts: 'View my posts',
+    wallTitle: 'Posts',
+    wallEmpty: 'No posts or reposts yet.',
+    wallLoadFail: "Couldn't load the wall.",
+    socialDrawerLabel: 'Open Social Layer menu',
   };
 }
 
