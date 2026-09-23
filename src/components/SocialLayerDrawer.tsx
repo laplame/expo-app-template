@@ -37,6 +37,7 @@ export default function SocialLayerDrawer({
   const progress = useSharedValue(visible ? 1 : 0);
 
   useEffect(() => {
+    let fallback: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
       setMounted(true);
       progress.value = withTiming(1, { duration: ENTER_MS, easing: Easing.out(Easing.cubic) });
@@ -48,7 +49,16 @@ export default function SocialLayerDrawer({
           if (finished) runOnJS(setMounted)(false);
         }
       );
+      // Cada fila del drawer cierra este panel Y dispara otro cambio de estado en el mismo
+      // tap (navigate / toggle de otro panel) — ese trabajo simultáneo puede interrumpir la
+      // animación antes de que reporte `finished`, dejando el Modal invisible montado para
+      // siempre y bloqueando todos los toques ("menú se queda trabado"). Este timeout fuerza
+      // el desmontaje aunque el callback de la animación nunca llegue a disparar.
+      fallback = setTimeout(() => setMounted(false), EXIT_MS + 50);
     }
+    return () => {
+      if (fallback) clearTimeout(fallback);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 

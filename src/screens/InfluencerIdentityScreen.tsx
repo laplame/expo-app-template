@@ -23,6 +23,8 @@ import { resolveInfluencerImageUrl } from '../services/influencersApi';
 import { campaignDisplayTitle, type InfluencerAppCampaign } from '../services/influencerAppApi';
 import { useInfluencerAppSession } from '../hooks/useInfluencerAppSession';
 import InfluencerSettlementsCard from '../components/InfluencerSettlementsCard';
+import InfluencerVerificationCard from '../components/InfluencerVerificationCard';
+import InfluencerTokenStatsCard from '../components/InfluencerTokenStatsCard';
 import InfluencerCampaignCard from '../components/InfluencerCampaignCard';
 import {
   getInfluencerOwnerPortalUrl,
@@ -307,6 +309,22 @@ export default function InfluencerIdentityScreen({
                 </Text>
               </Box>
             ) : null}
+
+            <InfluencerVerificationCard
+              language={language}
+              brand={brand}
+              accessToken={accessToken}
+              identityVerificationStatus={profile?.identityVerificationStatus}
+              onSubmitted={() => void refresh(true)}
+            />
+
+            <Box mb="$3">
+              <InfluencerTokenStatsCard
+                language={language}
+                brand={brand}
+                influencerId={profile?._id ?? profile?.id ?? null}
+              />
+            </Box>
 
             <Box
               bg="$white"

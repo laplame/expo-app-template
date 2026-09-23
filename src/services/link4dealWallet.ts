@@ -2,13 +2,14 @@ import 'react-native-get-random-values';
 import { Wallet } from 'ethers';
 import * as SecureStore from 'expo-secure-store';
 import { ERC20_TOKEN_NAME, TOKEN_SYMBOL } from '../constants/luxToken';
-import { addWalletAddress, type WalletAddressItem } from './storage';
+import { type WalletAddressItem } from './storage';
+import { addWalletAddressAndSync } from './identitySync';
 
 const PK_KEY_PREFIX = 'link4deal_polygon_pk_';
 
 export async function createLink4DealPolygonWallet(): Promise<WalletAddressItem> {
   const w = Wallet.createRandom();
-  const item = await addWalletAddress(
+  const item = await addWalletAddressAndSync(
     w.address,
     'link4deal',
     `${TOKEN_SYMBOL} · ERC-20 ${ERC20_TOKEN_NAME}`,

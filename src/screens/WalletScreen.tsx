@@ -28,7 +28,6 @@ import WalletAddressSection from '../components/WalletAddressSection';
 import AddressPayReceiveModal from '../components/AddressPayReceiveModal';
 import {
   getWalletAddresses,
-  addWalletAddress,
   isValidEvmAddress,
   isValidBtcAddress,
   isValidBchAddress,
@@ -37,6 +36,7 @@ import {
   getWalletLedger,
 } from '../services/storage';
 import type { WalletChain, WalletLedgerEntry } from '../services/storage';
+import { addWalletAddressAndSync as addWalletAddress } from '../services/identitySync';
 import { getEthBalance } from '../services/ethRpc';
 import { getBtcBalance } from '../services/btcRpc';
 import { getBchBalance } from '../services/bchRpc';

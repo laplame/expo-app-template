@@ -20,6 +20,7 @@ const API_BASE = getApiBase();
 const INFLUENCERS_API = `${API_BASE}/influencers`;
 const INFLUENCERS_AVATAR_API = `${API_BASE}/influencers/avatar`;
 const ANALYZE_PROFILE_API = `${API_BASE}/analyze-profile-image`;
+const INFLUENCERS_VERIFICATION_SCREENSHOT_API = `${API_BASE}/influencers/app/verification-screenshot`;
 
 /** Resuelve URL de imagen: si es relativa (/uploads/...), la convierte en absoluta. */
 export function resolveInfluencerImageUrl(url: string | undefined): string | undefined {
@@ -87,6 +88,15 @@ export interface InfluencerDoc {
   redeemedCoupons?: number;
   activePromotions?: number;
   completedPromotions?: number;
+  identityVerificationStatus?: 'pending' | 'approved' | 'rejected';
+  crm?: {
+    verification?: {
+      screenshotUrl?: string;
+      profileUrl?: string;
+      ocrMatch?: boolean | null;
+      ocrMatchedUrl?: string;
+    };
+  };
   [key: string]: unknown;
 }
 
@@ -238,6 +248,66 @@ export async function analyzeProfileImage(
   }
 }
 
+/**
+ * Sube evidencia de verificación de identidad: dirección (URL) del perfil social propio +
+ * screenshot donde se vea el link de DameCodigo en la bio. El backend transcribe la imagen
+ * y busca ese link por regex (ocrMatch), pero NUNCA bloquea el envío — solo prioriza la
+ * revisión manual del admin. Requiere JWT.
+ * POST /api/influencers/app/verification-screenshot
+ */
+export async function uploadInfluencerVerificationScreenshot(
+  image: { uri: string; name?: string; type?: string },
+  profileUrl: string,
+  accessToken: string,
+  note?: string
+): Promise<{
+  ok: boolean;
+  screenshotUrl?: string;
+  ocrMatch?: boolean | null;
+  ocrMatchedUrl?: string;
+  error?: string;
+}> {
+  try {
+    const uri = normalizeImageUri(image.uri);
+    const mimeType = image.type && image.type.includes('/') ? image.type : 'image/jpeg';
+    const formData = new FormData();
+    formData.append('image', {
+      uri,
+      name: image.name ?? 'verification.jpg',
+      type: mimeType,
+    } as any);
+    formData.append('profileUrl', profileUrl.trim());
+    if (note?.trim()) formData.append('note', note.trim());
+
+    const res = await fetch(INFLUENCERS_VERIFICATION_SCREENSHOT_API, {
+      method: 'POST',
+      body: formData,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    const json = await res.json().catch(() => ({}));
+    const success = (json as any).success === true;
+    const data = (json as any).data;
+    if (!res.ok) {
+      const fallback = (json as any).message ?? (json as any).error ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    if (!success || !data) {
+      return { ok: false, error: (json as any).message ?? 'Envío fallido' };
+    }
+    return {
+      ok: true,
+      screenshotUrl: data.screenshotUrl,
+      ocrMatch: data.ocrMatch ?? null,
+      ocrMatchedUrl: data.ocrMatchedUrl,
+    };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Network error' };
+  }
+}
+
 /** Perfil del influencer vinculado al usuario (GET /api/influencers/me). Requiere JWT. */
 export async function getInfluencerMe(accessToken: string): Promise<{
   ok: boolean;
@@ -275,6 +345,81 @@ export async function getInfluencerMe(accessToken: string): Promise<{
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: msg || 'Network error' };
+  }
+}
+
+export interface InfluencerTokenTotal {
+  balance: number;
+  tokenSymbol: string;
+  erc777Threshold: number;
+  remainingTokens: number;
+  progressPercent: number;
+  eligibleForErc777Conversion: boolean;
+  updatedAt: string | null;
+}
+
+/**
+ * Saldo NOMINAL del influencer en influencer_split_token_ledger (su 25% del reparto por
+ * canje) + progreso hacia el umbral de 10,000 — mismo endpoint público que usa la web en
+ * InfluencerProfileEditPage.tsx. No requiere auth (acotado por influencerId).
+ * GET /api/influencers/:id/token-total
+ */
+export async function getInfluencerTokenTotal(
+  influencerId: string
+): Promise<{ ok: boolean; data?: InfluencerTokenTotal; error?: string }> {
+  try {
+    const res = await fetch(`${INFLUENCERS_API}/${influencerId}/token-total`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || (json as any)?.success !== true) {
+      const fallback = (json as any)?.message ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    return { ok: true, data: (json as any).data as InfluencerTokenTotal };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Network error' };
+  }
+}
+
+export interface InfluencerCouponActivityCounts {
+  open: number;
+  redeemed: number;
+  expiredUnused: number;
+}
+
+/**
+ * Conteos de actividad de cupones del influencer (abiertos / redimidos / caducados sin
+ * uso) — mismo endpoint público que alimenta CouponQrActivitySection en la web. `counts`
+ * es el largo de las listas devueltas (no un countDocuments real), así que pedimos el
+ * límite máximo (500) para que el conteo no quede recortado por el default (60).
+ * GET /api/influencers/:id/coupons-activity
+ */
+export async function getInfluencerCouponsActivityCounts(
+  influencerId: string
+): Promise<{ ok: boolean; data?: InfluencerCouponActivityCounts; error?: string }> {
+  try {
+    const res = await fetch(`${INFLUENCERS_API}/${influencerId}/coupons-activity?limit=500`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || (json as any)?.success !== true) {
+      const fallback = (json as any)?.message ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    const counts = (json as any).counts ?? {};
+    return {
+      ok: true,
+      data: {
+        open: Number(counts.open) || 0,
+        redeemed: Number(counts.redeemed) || 0,
+        expiredUnused: Number(counts.expiredUnused) || 0,
+      },
+    };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Network error' };
   }
 }
 

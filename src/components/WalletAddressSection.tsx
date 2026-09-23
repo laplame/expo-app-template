@@ -15,13 +15,15 @@ import * as Clipboard from 'expo-clipboard';
 import { useSDK } from '@metamask/sdk-react-native';
 import {
   getWalletAddresses,
-  addWalletAddress,
-  removeWalletAddress,
-  setDefaultWalletAddress,
   isValidEvmAddress,
   type WalletAddressItem,
   type WalletChain,
 } from '../services/storage';
+import {
+  addWalletAddressAndSync as addWalletAddress,
+  removeWalletAddressAndSync as removeWalletAddress,
+  setDefaultWalletAddressAndSync as setDefaultWalletAddress,
+} from '../services/identitySync';
 import {
   createLink4DealPolygonWallet,
   deleteStoredPolygonPrivateKey,

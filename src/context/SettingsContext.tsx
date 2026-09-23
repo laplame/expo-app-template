@@ -48,6 +48,8 @@ interface SettingsContextValue {
   userName: string | null;
   /** Máximo LUXAE permitido por pago (QR Pagar). */
   paymentLimitLuxae: number;
+  /** true una vez cargado el tema/idioma guardados — úsalo para no renderizar con el tema por defecto antes de tiempo. */
+  settingsLoaded: boolean;
   setLanguage: (lang: Language) => void;
   setCurrency: (curr: Currency) => void;
   setUserName: (name: string | null) => void;
@@ -72,20 +74,25 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [paymentLimitLuxae, setPaymentLimitLuxaeState] = useState(20);
   const [appTheme, setAppThemeState] = useState<AppThemeId>(DEFAULT_APP_THEME_ID);
   const [appBackgroundUri, setAppBackgroundUriState] = useState(DEFAULT_APP_BACKGROUND_URI);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    getSettingsLanguage().then((stored) => {
-      if (!cancelled && stored) setLanguage(stored);
-    });
-    getSettingsCurrency().then((stored) => {
-      if (!cancelled && stored) setCurrency(stored);
-    });
-    getSettingsAppTheme().then((stored) => {
-      if (!cancelled) setAppThemeState(normalizeAppTheme(stored));
-    });
-    getSettingsAppBackgroundUri().then((stored) => {
-      if (!cancelled) setAppBackgroundUriState(normalizeAppBackgroundUri(stored));
+    Promise.all([
+      getSettingsLanguage().then((stored) => {
+        if (!cancelled && stored) setLanguage(stored);
+      }),
+      getSettingsCurrency().then((stored) => {
+        if (!cancelled && stored) setCurrency(stored);
+      }),
+      getSettingsAppTheme().then((stored) => {
+        if (!cancelled) setAppThemeState(normalizeAppTheme(stored));
+      }),
+      getSettingsAppBackgroundUri().then((stored) => {
+        if (!cancelled) setAppBackgroundUriState(normalizeAppBackgroundUri(stored));
+      }),
+    ]).finally(() => {
+      if (!cancelled) setSettingsLoaded(true);
     });
     return () => {
       cancelled = true;
@@ -141,6 +148,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       currency,
       userName,
       paymentLimitLuxae,
+      settingsLoaded,
       setLanguage: setLanguageAndPersist,
       setCurrency: setCurrencyAndPersist,
       setUserName,
@@ -157,6 +165,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       currency,
       userName,
       paymentLimitLuxae,
+      settingsLoaded,
       setLanguageAndPersist,
       setCurrencyAndPersist,
       setUserName,
@@ -183,6 +192,7 @@ export function useSettings() {
       currency: 'USD' as Currency,
       userName: null as string | null,
       paymentLimitLuxae: 20,
+      settingsLoaded: true,
       setLanguage: () => {},
       setCurrency: () => {},
       setUserName: () => {},

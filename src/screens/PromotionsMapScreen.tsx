@@ -23,7 +23,6 @@ import {
   getLocationRadiusFromDoc,
 } from '../services/promotionsApi';
 import { haversineMeters } from '../utils/geo';
-import { MOCK_NEARBY_STORES, type NearbyStore } from '../data/nearbyStores';
 import MapView, { Marker } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useBrandTheme } from '../theme/useBrandTheme';
@@ -82,36 +81,6 @@ function mapApiDocToPromotion(
   };
 }
 
-function mapStoreToPromotion(
-  store: NearbyStore,
-  user: { lat: number; lng: number } | null
-): Promotion & { distanceKm: number | null } {
-  const distanceKm = user ? haversineMeters(user, { lat: store.latitude, lng: store.longitude }) / 1000 : null;
-  return {
-    id: `store-${store.id}`,
-    name: store.name,
-    nameEs: store.nameEs,
-    address: store.address,
-    addressEs: store.addressEs,
-    latitude: store.latitude,
-    longitude: store.longitude,
-    offer: store.type === 'coffee' ? 'Coffee Shop · active' : 'Geolocated business · active',
-    offerEs: store.type === 'coffee' ? 'Cafetería · activo' : 'Negocio geolocalizado · activo',
-    cryptoAccepted: [TOKEN_SYMBOL],
-    distanceKm,
-    gpsRequired: true,
-    radiusMeters: 500,
-    source: store.source,
-    whatsapp: store.whatsapp,
-  };
-}
-
-function getLocalGeoPromotions(user: { lat: number; lng: number } | null): (Promotion & { distanceKm: number | null })[] {
-  return MOCK_NEARBY_STORES
-    .filter((store) => store.status === 'active' && store.latitude != null && store.longitude != null)
-    .map((store) => mapStoreToPromotion(store, user));
-}
-
 function getTranslations(language: 'en' | 'es') {
   if (language === 'es') {
     return {
@@ -161,15 +130,7 @@ export default function PromotionsMapScreen() {
     getPromotions({ limit: 12, status: 'active' }).then((res) => {
       if (cancelled) return;
       const apiPromos = res.ok && res.docs?.length ? res.docs.map((d) => mapApiDocToPromotion(d, userLocation)) : [];
-      const localPromos = getLocalGeoPromotions(userLocation).filter(
-        (local) =>
-          !apiPromos.some((api) =>
-            [api.name, api.nameEs, api.address, api.addressEs].some((value) =>
-              value.toLowerCase().includes(local.name.toLowerCase().replace(' cafetería', ''))
-            )
-          )
-      );
-      const list = [...apiPromos, ...localPromos];
+      const list = [...apiPromos];
       list.sort((a, b) => {
         const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
         const db = b.distanceKm ?? Number.POSITIVE_INFINITY;

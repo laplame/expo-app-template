@@ -23,6 +23,7 @@ import { useBrandTheme } from '../theme/useBrandTheme';
 import { AUTH_TEST_USERS, isAuthDevModeEnabled } from '../config/authTestUsers';
 import { getRoleLabel } from '../types/authRoles';
 import type { RootStackParamList } from '../navigation/AppNavigator';
+import InfluencerTokenStatsCard from '../components/InfluencerTokenStatsCard';
 
 export default function LoginScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -160,6 +161,8 @@ export default function LoginScreen() {
           <Text fontSize="$xs" color="$textLight500">
             {strings.afterLogin}
           </Text>
+
+          <InfluencerTokenStatsCard language={language} brand={brand} influencerId={null} />
 
           {isAuthDevModeEnabled() ? (
             <Box borderWidth={1} borderColor="$borderLight200" borderRadius="$lg" p="$4" bg="#f8faf9">

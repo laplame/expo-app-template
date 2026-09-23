@@ -28,9 +28,16 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
 
   const handleNavigation = (screen: keyof RootStackParamList, params?: unknown) => {
     props.navigation.closeDrawer();
-    (props.navigation as { navigate: (a: string, b?: object) => void }).navigate('MainStack', {
-      screen,
-      params,
+    // Diferido un frame: si navigate() dispara en el mismo tick que closeDrawer(), la
+    // animación de cierre del drawer (gesture-handler/reanimated) puede quedar interrumpida
+    // por el re-render de la pantalla destino — más notorio en pantallas pesadas como
+    // NetworkP2P (Social Layer) — dejando el drawer visualmente atorado abierto encima del
+    // contenido ya navegado. Mismo patrón de causa que el fix en SocialLayerDrawer.tsx.
+    requestAnimationFrame(() => {
+      (props.navigation as { navigate: (a: string, b?: object) => void }).navigate('MainStack', {
+        screen,
+        params,
+      });
     });
   };
 

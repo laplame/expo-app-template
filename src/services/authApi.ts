@@ -150,6 +150,56 @@ export async function authRegister(body: AuthRegisterBody): Promise<AuthTokensRe
   }
 }
 
+export interface AuthRegisterFromKycBody {
+  phone?: string;
+  email?: string;
+  firstName: string;
+  lastName?: string;
+}
+
+/**
+ * Alta real disparada por completar el KYC mínimo local (unifica "dar de alta" con
+ * "pasar el KYC de bienvenida") — POST /api/auth/register-from-kyc. NO manda fecha de
+ * nacimiento ni ningún otro dato de KYC además de nombre/contacto: eso sigue siendo solo
+ * local (ver docs de identidad). La contraseña la genera el servidor y nunca se conoce
+ * en el cliente — si el usuario necesita entrar en otro dispositivo, usa "olvidé mi
+ * contraseña". Un 409 (code ALREADY_REGISTERED) es normal y NO debe tratarse como fallo
+ * de onboarding — significa que ese teléfono/email ya tiene cuenta en otro lado.
+ */
+export async function authRegisterFromKyc(body: AuthRegisterFromKycBody): Promise<AuthTokensResponse> {
+  try {
+    const res = await fetch(`${AUTH_API}/register-from-kyc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        phone: body.phone?.trim() || undefined,
+        email: body.email?.trim() || undefined,
+        firstName: body.firstName.trim(),
+        lastName: body.lastName?.trim() || undefined,
+      }),
+    });
+    const json = await parseJson(res);
+    const { token, refreshToken, user } = extractTokens(json);
+    const message =
+      (typeof json.message === 'string' ? json.message : undefined) ??
+      (typeof json.error === 'string' ? json.error : undefined);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: formatHttpApiError(res.status, message ?? `HTTP ${res.status}`),
+        code: typeof json.code === 'string' ? json.code : undefined,
+      };
+    }
+    if (!token) {
+      return { ok: false, error: message ?? 'El servidor no devolvió token' };
+    }
+    return { ok: true, token, refreshToken, user };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: msg || 'Network error' };
+  }
+}
+
 export async function authRefresh(refreshToken: string): Promise<AuthTokensResponse> {
   try {
     const res = await fetch(`${AUTH_API}/refresh`, {

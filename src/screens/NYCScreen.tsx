@@ -14,9 +14,11 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import FormComponent, { FormField } from '../components/FormComponent';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import { useWalletBalance } from '../context/WalletBalanceContext';
-import { getKycForm, setKycForm, setUserId } from '../services/storage';
+import { getKycForm, setKycForm, setUserId, isKycComplete } from '../services/storage';
+import { pushKycCompleteToBackend } from '../services/identitySync';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import { requestKycWhatsappCode, verifyKycWhatsappCode } from '../services/kycWhatsappApi';
 import { useBrandTheme } from '../theme/useBrandTheme';
@@ -50,6 +52,7 @@ export default function NYCScreen() {
   const { language, setUserName } = useSettings();
   const { brand, brandBg, brandBorder } = useBrandTheme();
   const { refreshVerificationAccess } = useVerificationAccess();
+  const { status: authStatus, registerFromKyc } = useAuth();
   const { grantWelcomeBonus, grantThreeFieldsBonus } = useWalletBalance();
   const [verificationStatus, setVerificationStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [biometricError, setBiometricError] = useState<string | null>(null);
@@ -213,6 +216,24 @@ export default function NYCScreen() {
     if (name) setUserName(name);
     await setKycForm(dataToSave);
     getOrCreateDeviceId().then((deviceId) => setUserId(deviceId)).catch(() => {});
+    isKycComplete().then((complete) => {
+      if (!complete) return;
+      if (authStatus === 'authenticated') {
+        // Ya hay cuenta real — solo reflejar el estado, no duplicar alta.
+        void pushKycCompleteToBackend(true);
+        return;
+      }
+      // Sin sesión: el KYC mínimo completo ES el alta real (unifica onboarding + registro).
+      // Un 409 (ALREADY_REGISTERED) es normal — ese teléfono ya tiene cuenta en otro lado —
+      // y no se trata como error de onboarding, el flujo local sigue igual.
+      const fullName = data.fullName?.trim() || '';
+      const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
+      void registerFromKyc({
+        firstName: firstName || fullName || 'Usuario',
+        lastName: rest.join(' ') || undefined,
+        phone: data.phone?.trim() || undefined,
+      });
+    });
 
     const hasThreeFields = Boolean(data.fullName?.trim() && data.dateOfBirth?.trim() && data.phone?.trim());
     if (hasThreeFields) await grantThreeFieldsBonus();

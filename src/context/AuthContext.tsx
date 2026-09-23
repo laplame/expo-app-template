@@ -12,6 +12,7 @@ import {
   authLogout,
   authMe,
   authRefresh,
+  authRegisterFromKyc,
   type AuthUser,
 } from '../services/authApi';
 import {
@@ -20,6 +21,8 @@ import {
   getAuthRefreshToken,
   setAuthTokens,
   setUserId,
+  isKycComplete,
+  getKycForm,
 } from '../services/storage';
 import {
   devTokenForTestUser,
@@ -27,6 +30,7 @@ import {
   isAuthDevModeEnabled,
   testUserToAuthUser,
 } from '../config/authTestUsers';
+import { pullAndMergeIdentityOnLogin } from '../services/identitySync';
 import {
   resolveEffectiveRole,
   resolvePrimaryRole,
@@ -52,6 +56,18 @@ type AuthContextValue = {
     error?: string;
     effectiveRole?: AppEffectiveRole;
   }>;
+  /**
+   * Alta real disparada por completar el KYC mínimo (unifica "dar de alta" con "pasar el
+   * KYC"). Si ya hay sesión no hace nada. Un 409 (ALREADY_REGISTERED) es normal — ese
+   * teléfono/email ya tiene cuenta en otro lado — y se resuelve como `ok: false` sin
+   * lanzar, para que el caller lo trate como no-fatal (el onboarding local sigue igual).
+   */
+  registerFromKyc: (params: {
+    firstName: string;
+    lastName?: string;
+    phone?: string;
+    email?: string;
+  }) => Promise<{ ok: boolean; error?: string; code?: string }>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
 };
@@ -181,10 +197,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: msg };
       }
       await applySession(res.token, meUser, false);
+      // Fusiona wallets locales con las del backend (unión por dirección) — best-effort,
+      // nunca bloquea el login. Ver src/services/identitySync.ts.
+      void pullAndMergeIdentityOnLogin();
       return { ok: true, effectiveRole: resolveEffectiveRole(meUser) };
     },
     [applySession]
   );
+
+  const registerFromKyc = useCallback(
+    async (params: { firstName: string; lastName?: string; phone?: string; email?: string }) => {
+      if (status === 'authenticated') return { ok: false, error: 'Ya hay sesión activa' };
+      const res = await authRegisterFromKyc(params);
+      if (!res.ok || !res.token) {
+        return { ok: false, error: res.error, code: res.code };
+      }
+      await setAuthTokens(res.token, res.refreshToken ?? null);
+      const meUser = res.user ?? (await authMe(res.token)).user;
+      if (!meUser) {
+        await clearAuthTokens();
+        return { ok: false, error: 'No se pudo obtener el perfil del usuario' };
+      }
+      await applySession(res.token, meUser, false);
+      void pullAndMergeIdentityOnLogin();
+      return { ok: true };
+    },
+    [applySession, status]
+  );
+
+  // Migración en silencio: instalaciones que ya tenían KYC local completo antes de que
+  // existiera el alta unificada quedan sin cuenta real — al confirmar que no hay sesión,
+  // si el KYC local ya está completo, se registran con esos mismos datos sin pedir nada
+  // al usuario. Idempotente vía el 409 ALREADY_REGISTERED del backend (ver registerFromKyc).
+  useEffect(() => {
+    if (status !== 'unauthenticated') return;
+    (async () => {
+      const complete = await isKycComplete();
+      if (!complete) return;
+      const form = await getKycForm();
+      const fullName = form.fullName?.trim() || '';
+      if (!fullName) return;
+      const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
+      await registerFromKyc({
+        firstName: firstName || fullName,
+        lastName: rest.join(' ') || undefined,
+        phone: form.phone?.trim() || undefined,
+      });
+    })();
+  }, [status, registerFromKyc]);
 
   const logout = useCallback(async () => {
     setError(null);
@@ -207,6 +267,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       error,
       hasPermission,
       login,
+      registerFromKyc,
       logout,
       refreshSession,
     }),
@@ -220,6 +281,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       error,
       hasPermission,
       login,
+      registerFromKyc,
       logout,
       refreshSession,
     ]
