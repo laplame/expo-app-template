@@ -30,12 +30,13 @@ import type { RootStackParamList } from '../navigation/AppNavigator';
 import * as Location from 'expo-location';
 import { haversineMeters } from '../utils/geo';
 import QRCode from 'react-native-qrcode-svg';
+import { resolveAppBackgroundSource } from '../constants/appBackground';
 import { useSettings } from '../context/SettingsContext';
 import { useAppTheme } from '../theme/useAppTheme';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import { useWalletBalance, USD_TO_MXN, WELCOME_BONUS_LUXAE } from '../context/WalletBalanceContext';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
-import PromoSignupPopUp from '../components/PromoSignupPopUp';
+import { FEATURE_CRYPTO } from '../features';
 import PromotionCard from '../components/PromotionCard';
 import {
   getPromotions,
@@ -71,6 +72,7 @@ import { pickDefaultWalletAddress } from '../utils/walletQr';
 import { formatAddressForUi } from '../utils/addressDisplay';
 import AddressPayReceiveModal from '../components/AddressPayReceiveModal';
 import { getStoresNearUser, CDMX_CENTER } from '../data/nearbyStores';
+import { useInfluencerLink } from '../context/InfluencerLinkContext';
 
 function getIndexTranslations(language: 'en' | 'es') {
   if (language === 'es') {
@@ -90,7 +92,7 @@ function getIndexTranslations(language: 'en' | 'es') {
       specialToday: 'Especial para hoy',
       recommendations: 'Recomendaciones para ti',
       home: 'Inicio',
-      wallet: 'Billetera',
+      wallet: 'Tus puntos',
       favorite: 'Favoritos',
       profile: 'Perfil',
       storeName: 'Centro Comercial Principal',
@@ -174,6 +176,8 @@ function getIndexTranslations(language: 'en' | 'es') {
       luxaeBalanceSyncing: 'Sincronizando saldo LUXAE…',
       payReceiveBalanceHint:
         'Toca Saldo para pagar o cobrar con QR',
+      couponWalletUpdated:
+        'Cupón redimido. Tus puntos en inicio ya incluyen este canje.',
     };
   }
   return {
@@ -192,7 +196,7 @@ function getIndexTranslations(language: 'en' | 'es') {
     specialToday: 'Special for today',
     recommendations: 'Recommendations for you',
     home: 'Home',
-    wallet: 'Wallet',
+    wallet: 'Your points',
     favorite: 'Favorite',
     profile: 'Profile',
     storeName: 'Main Shopping Center',
@@ -274,6 +278,7 @@ function getIndexTranslations(language: 'en' | 'es') {
     luxaeRateMxn: '≈ %s MXN',
     luxaeBalanceSyncing: 'Syncing LUXAE balance…',
     payReceiveBalanceHint: 'Tap Balance to pay or receive with QR',
+    couponWalletUpdated: 'Coupon redeemed. Your points on home now include this redemption.',
   };
 }
 
@@ -312,11 +317,17 @@ export default function HomeScreen() {
   const mainScrollRef = useRef<import('react-native').ScrollView | null>(null);
   const [promoSectionY, setPromoSectionY] = useState(0);
   const { language, userName, appBackgroundUri } = useSettings();
+  const { influencerMode, linked } = useInfluencerLink();
   const theme = useAppTheme();
   const brand = theme.brand;
   const { revealWalletAddresses, refreshVerificationAccess } = useVerificationAccess();
-  const { formattedBalance, formattedLuxaeBalance, luxaeBalance, currency, refreshLuxaeBalance, luxaeHydrated } =
-    useWalletBalance();
+  const {
+    formattedLuxaeBalance,
+    luxaeBalance,
+    refreshLuxaeBalance,
+    refreshRemoteLuxaeBalance,
+    luxaeHydrated,
+  } = useWalletBalance();
   const [redeemedProduct, setRedeemedProduct] = useState<{
     id: string;
     name: string;
@@ -343,6 +354,8 @@ export default function HomeScreen() {
   const [redirectToUrl, setRedirectToUrl] = useState<string | null>(null);
   /** true si el QR mostrado viene de la caché local (sin red) en vez de recién emitido por el servidor. */
   const [isShowingCachedOfflineQr, setIsShowingCachedOfflineQr] = useState(false);
+  /** El POS ya canjeó este QR y el crédito nominal ya entró al saldo remoto. */
+  const [couponWalletUpdated, setCouponWalletUpdated] = useState(false);
   const [specialProducts, setSpecialProducts] = useState<ApiPromotionDoc[]>([]);
   const [promosLoading, setPromosLoading] = useState(true);
   const [promosError, setPromosError] = useState<string | null>(null);
@@ -370,7 +383,17 @@ export default function HomeScreen() {
         setHomeWalletAddress(pickDefaultWalletAddress(list));
       });
       refreshLuxaeBalance().catch(() => {});
-    }, [refreshLuxaeBalance, refreshVerificationAccess])
+      refreshRemoteLuxaeBalance().catch(() => {});
+    }, [refreshLuxaeBalance, refreshRemoteLuxaeBalance, refreshVerificationAccess])
+  );
+
+  useFocusEffect(
+    React.useCallback(() => {
+      const timer = setInterval(() => {
+        refreshRemoteLuxaeBalance().catch(() => {});
+      }, 15000);
+      return () => clearInterval(timer);
+    }, [refreshRemoteLuxaeBalance])
   );
 
   const loadPromotions = React.useCallback(() => {
@@ -479,7 +502,7 @@ export default function HomeScreen() {
   );
 
   React.useEffect(() => {
-    getOrCreateDeviceId().then(setDeviceId).catch(() => setDeviceId('dev_unknown'));
+    getOrCreateDeviceId().then(setDeviceId).catch(() => setDeviceId('id_unknown'));
   }, []);
 
   React.useEffect(() => {
@@ -662,6 +685,7 @@ export default function HomeScreen() {
   const runIssueCouponQr = React.useCallback(async () => {
     if (!redeemedProduct || !deviceId) return;
     setQrIssueState('issuing');
+    setCouponWalletUpdated(false);
     setQrIssueError(null);
     setQrWarning(null);
     setQrSecondsLeft(null);
@@ -802,7 +826,18 @@ export default function HomeScreen() {
     runIssueCouponQr();
   }, [redeemedProduct, deviceId, runIssueCouponQr]);
 
+  React.useEffect(() => {
+    if (!redeemedProduct) setCouponWalletUpdated(false);
+  }, [redeemedProduct]);
+
   const appName = language === 'es' ? 'damecodigo' : 'link4deal';
+  const flavorLabel = influencerMode
+    ? linked?.displayName
+      ? `Influencers · ${linked.displayName}`
+      : 'Influencers'
+    : language === 'es'
+      ? 'Cupones'
+      : 'Coupons';
   const displayName = (userName?.trim() || t.noRegistration);
 
   /**
@@ -814,7 +849,47 @@ export default function HomeScreen() {
    */
   const closeDiscountCoupon = React.useCallback(() => {
     setRedeemedProduct(null);
-  }, []);
+    refreshRemoteLuxaeBalance().catch(() => {});
+  }, [refreshRemoteLuxaeBalance]);
+
+  React.useEffect(() => {
+    if (!FEATURE_CRYPTO || qrIssueState !== 'ready' || !isServerSignedDiscountQr) {
+      return;
+    }
+    let cancelled = false;
+    let credited = false;
+    let inFlight = false;
+    const baselineRef = { current: null as number | null };
+    const poll = async () => {
+      if (cancelled || credited || inFlight) return;
+      inFlight = true;
+      try {
+        const remote = await refreshRemoteLuxaeBalance();
+        if (cancelled || !Number.isFinite(remote)) return;
+        if (baselineRef.current == null) {
+          baselineRef.current = remote;
+          return;
+        }
+        if (remote > baselineRef.current + 0.009) {
+          baselineRef.current = remote;
+          credited = true;
+          setCouponWalletUpdated(true);
+        }
+      } catch {
+        // Sin red se conserva el último saldo remoto; el siguiente intento lo reintenta.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = setInterval(() => {
+      void poll();
+    }, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [qrIssueState, isServerSignedDiscountQr, refreshRemoteLuxaeBalance]);
 
   const closeRewardsQRAndShowSynced = React.useCallback(() => {
     setShowRewardsQRModal(false);
@@ -854,7 +929,10 @@ export default function HomeScreen() {
     return () => clearInterval(interval);
   }, []);
 
-  const bgImageSource = useMemo(() => ({ uri: appBackgroundUri }), [appBackgroundUri]);
+  const bgImageSource = useMemo(
+    () => resolveAppBackgroundSource(appBackgroundUri),
+    [appBackgroundUri]
+  );
 
   return (
     <Box flex={1} bg="$white">
@@ -870,9 +948,14 @@ export default function HomeScreen() {
           >
             <Text fontSize="$2xl" color="$white" fontWeight="$bold">☰</Text>
           </Pressable>
-          <Text fontSize="$lg" fontWeight="$bold" color="$white">
-            {appName.toUpperCase()}
-          </Text>
+          <VStack flex={1} alignItems="center">
+            <Text fontSize="$lg" fontWeight="$bold" color="$white" numberOfLines={1}>
+              {appName.toUpperCase()}
+            </Text>
+            <Text fontSize="$2xs" color="$white" opacity={0.85} numberOfLines={1}>
+              {flavorLabel}
+            </Text>
+          </VStack>
           <Box width={36} />
         </Box>
         <Box mt="$2">
@@ -935,9 +1018,11 @@ export default function HomeScreen() {
                         <Text fontSize="$sm" color="$white" opacity={0.9} mt="$2">
                           {language === 'es' ? 'Toca para ir al registro (KYC)' : 'Tap to go to sign up (KYC)'}
                         </Text>
-                        <Text fontSize="$sm" color="$white" opacity={0.95} fontWeight="$semibold" mt="$1">
-                          {language === 'es' ? t.welcomeBonusCta.replace('%s', luxaeRateMxnValue) : t.welcomeBonusCta}
-                        </Text>
+                        {FEATURE_CRYPTO ? (
+                          <Text fontSize="$sm" color="$white" opacity={0.95} fontWeight="$semibold" mt="$1">
+                            {language === 'es' ? t.welcomeBonusCta.replace('%s', luxaeRateMxnValue) : t.welcomeBonusCta}
+                          </Text>
+                        ) : null}
                       </Pressable>
                     ) : (
                       <Pressable onPress={() => setShowUserQRModal(true)} $pressed={{ opacity: 0.9 }}>
@@ -965,13 +1050,13 @@ export default function HomeScreen() {
                           </VStack>
                         ) : (
                           <Text fontSize="$sm" color="$white" opacity={0.85} mt="$2">
-                            {language === 'es' ? 'Sin dirección en Billetera' : 'No Wallet address'}
+                            {language === 'es' ? 'Sin dirección guardada' : 'No saved address'}
                           </Text>
                         )}
                         <Text fontSize="$sm" color="$white" opacity={0.88} mt="$2">
                           {language === 'es'
-                            ? 'Toca para ver tu QR (identificación, pago y cobro con tu dirección de Billetera)'
-                            : 'Tap for your QR (ID, pay & receive with your Wallet address)'}
+                            ? 'Toca para ver tu QR (identificación, pago y cobro)'
+                            : 'Tap for your QR (identification, pay and receive)'}
                         </Text>
                       </Pressable>
                     )}
@@ -979,6 +1064,8 @@ export default function HomeScreen() {
                   <Text fontSize="$4xl">💵</Text>
                 </HStack>
 
+                {FEATURE_CRYPTO ? (
+                <>
                 <Text fontSize="$md" fontWeight="$semibold" color="$white" opacity={0.92}>
                   {t.rewardsTitle}
                 </Text>
@@ -1038,6 +1125,8 @@ export default function HomeScreen() {
                     </HStack>
                   </VStack>
                 </Pressable>
+                </>
+                ) : null}
 
                 <Text fontSize="$xs" color="$white" opacity={0.65}>
                   {currentDateTime}
@@ -1344,10 +1433,20 @@ export default function HomeScreen() {
                       {t.validFor} {formatCountdown(qrSecondsLeft)}
                     </Text>
                   ) : null}
-                  {couponLuxaesRedeemed != null && couponLuxaesRedeemed > 0 ? (
+                  {FEATURE_CRYPTO && couponLuxaesRedeemed != null && couponLuxaesRedeemed > 0 ? (
                     <Box width="100%" mb="$2" px="$2" py="$1" bg="rgba(0,112,74,0.08)" borderRadius="$md">
                       <Text fontSize="$xs" color={brand} fontWeight="$semibold" textAlign="center">
                         {couponLuxaesRedeemed}% · {t.luxaeRedeemBadge}
+                      </Text>
+                    </Box>
+                  ) : null}
+                  {FEATURE_CRYPTO && couponWalletUpdated ? (
+                    <Box width="100%" mb="$3" p="$3" bg="rgba(0,112,74,0.1)" borderRadius="$md" borderWidth={1} borderColor={brand}>
+                      <Text fontSize="$sm" color={brand} fontWeight="$semibold" textAlign="center">
+                        {t.couponWalletUpdated}
+                      </Text>
+                      <Text fontSize="$lg" fontWeight="$bold" color={brand} textAlign="center" mt="$1">
+                        {formattedLuxaeBalance}
                       </Text>
                     </Box>
                   ) : null}
@@ -1381,7 +1480,7 @@ export default function HomeScreen() {
                       </RNScrollView>
                     </Box>
                   ) : null}
-                  {isServerSignedDiscountQr ? (
+                  {FEATURE_CRYPTO && isServerSignedDiscountQr ? (
                   <Box width="100%" mb="$3" p="$3" bg="$backgroundLight50" borderRadius="$md" borderWidth={1} borderColor="$borderLight200">
                     <Text fontSize="$xs" color="$textLight500" mb="$1">{t.smartContractAddress}</Text>
                     <Text fontSize="$2xs" color="$textLight700" numberOfLines={1} selectable>
@@ -1570,8 +1669,6 @@ export default function HomeScreen() {
         onClose={() => setShowUserQRModal(false)}
         initialIntent="pay"
       />
-
-      <PromoSignupPopUp />
     </Box>
   );
 }

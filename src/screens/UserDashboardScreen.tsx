@@ -1,5 +1,5 @@
 /**
- * Dashboard del rol usuario (consumidor): KYC, wallet, cupones.
+ * Dashboard del rol usuario (consumidor): KYC, puntos, cupones.
  */
 import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, RefreshControl } from 'react-native';
@@ -12,10 +12,9 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useBrandTheme } from '../theme/useBrandTheme';
 import { useWalletBalance } from '../context/WalletBalanceContext';
-import { useVerificationAccess } from '../context/VerificationAccessContext';
 import { isKycComplete } from '../services/storage';
-import { TOKEN_SYMBOL } from '../constants/luxToken';
 import type { RootStackParamList } from '../navigation/AppNavigator';
+import { FEATURE_CRYPTO } from '../features';
 import { getRoleLabel } from '../types/authRoles';
 
 export default function UserDashboardScreen() {
@@ -25,7 +24,6 @@ export default function UserDashboardScreen() {
   const { brand } = useBrandTheme();
   const insets = useSafeAreaInsets();
   const { luxaeBalance, refreshLuxaeBalance } = useWalletBalance();
-  const { revealWalletAddresses } = useVerificationAccess();
   const [kycDone, setKycDone] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -53,11 +51,11 @@ export default function UserDashboardScreen() {
             kyc: 'Verificación KYC',
             kycDone: 'Completada',
             kycPending: 'Pendiente — completa NYC en el menú',
-            wallet: 'Saldo LUXAE',
+            wallet: 'Tus puntos',
             actions: 'Accesos rápidos',
             coupons: 'Ver cupones',
             kycScreen: 'Completar KYC',
-            walletScreen: 'Ir a billetera',
+            walletScreen: 'Ver tus puntos',
             influencers: 'Influencers y votar',
             login: 'Iniciar sesión',
             logout: 'Cerrar sesión',
@@ -70,11 +68,11 @@ export default function UserDashboardScreen() {
             kyc: 'KYC verification',
             kycDone: 'Complete',
             kycPending: 'Pending — complete NYC from the menu',
-            wallet: 'LUXAE balance',
+            wallet: 'Your points',
             actions: 'Quick access',
             coupons: 'View coupons',
             kycScreen: 'Complete KYC',
-            walletScreen: 'Go to wallet',
+            walletScreen: 'View your points',
             influencers: 'Influencers & vote',
             login: 'Sign in',
             logout: 'Sign out',
@@ -131,18 +129,15 @@ export default function UserDashboardScreen() {
             value={kycDone ? strings.kycDone : strings.kycPending}
             ok={kycDone}
           />
+          {FEATURE_CRYPTO ? (
           <StatCard
             brand={brand}
             label={strings.wallet}
-            value={`${luxaeBalance.toFixed(2)} ${TOKEN_SYMBOL}`}
+            value={`${luxaeBalance.toLocaleString(language === 'es' ? 'es-MX' : 'en-US', {
+              maximumFractionDigits: 2,
+            })} ${language === 'es' ? 'puntos' : 'points'}`}
             ok
           />
-          {!revealWalletAddresses ? (
-            <Text fontSize="$2xs" color="$textLight500">
-              {language === 'es'
-                ? 'Las direcciones de wallet están ocultas hasta completar KYC.'
-                : 'Wallet addresses are hidden until KYC is complete.'}
-            </Text>
           ) : null}
         </VStack>
 
@@ -160,9 +155,11 @@ export default function UserDashboardScreen() {
           <Button size="md" variant="outline" borderColor={brand} onPress={() => navigation.navigate('NYC')}>
             <ButtonText color={brand}>{strings.kycScreen}</ButtonText>
           </Button>
+          {FEATURE_CRYPTO ? (
           <Button size="md" variant="outline" borderColor={brand} onPress={() => navigation.navigate('Wallet')}>
             <ButtonText color={brand}>{strings.walletScreen}</ButtonText>
           </Button>
+          ) : null}
           <Button
             size="md"
             variant="outline"

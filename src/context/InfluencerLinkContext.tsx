@@ -1,0 +1,145 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
+import { useSettings } from './SettingsContext';
+import { getInfluencerById, getInfluencerBySlug, type InfluencerDoc } from '../services/influencersApi';
+import {
+  clearLinkedInfluencerProfile,
+  loadPersistedInfluencerLink,
+  setLinkedInfluencerProfile,
+  type LinkedInfluencerProfile,
+} from '../services/storage';
+import { getInfluencerPublicSlug, getSiteOrigin, parseInfluencerProfileInput } from '../utils/influencerProfileUrl';
+
+type LinkResult = { ok: true } | { ok: false; error: string };
+
+type InfluencerLinkContextValue = {
+  ready: boolean;
+  linked: LinkedInfluencerProfile | null;
+  /** true cuando hay un perfil público guardado en Influencers y votar. */
+  influencerMode: boolean;
+  linkFromInput: (raw: string) => Promise<LinkResult>;
+  clearLink: () => Promise<void>;
+};
+
+const InfluencerLinkContext = createContext<InfluencerLinkContextValue | null>(null);
+
+function profileFromDoc(doc: InfluencerDoc, fallbackSlug: string): LinkedInfluencerProfile | null {
+  const influencerId = String(doc.id || doc._id || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{24}$/i.test(influencerId)) return null;
+  const slug = getInfluencerPublicSlug(doc) || fallbackSlug || influencerId;
+  const displayName = (doc.displayName || doc.name || doc.username || slug).trim();
+  return {
+    url: `${getSiteOrigin()}/influencer/${slug}`,
+    slug,
+    influencerId,
+    displayName,
+  };
+}
+
+export function InfluencerLinkProvider({ children }: { children: React.ReactNode }) {
+  const { language } = useSettings();
+  const [ready, setReady] = useState(false);
+  const [linked, setLinked] = useState<LinkedInfluencerProfile | null>(null);
+
+  const syncSavedId = useCallback(async (influencerId: string) => {
+    const res = await getInfluencerById(influencerId);
+    if (!res.ok || !res.influencer) return;
+    const refreshed = profileFromDoc(res.influencer, '');
+    if (!refreshed) return;
+    const current = await loadPersistedInfluencerLink();
+    if (current?.influencerId !== refreshed.influencerId) return;
+    await setLinkedInfluencerProfile(refreshed);
+    setLinked(refreshed);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadPersistedInfluencerLink()
+      .then(async (profile) => {
+        if (cancelled) return;
+        if (profile) setLinked(profile);
+        setReady(true);
+        if (profile?.influencerId) await syncSavedId(profile.influencerId);
+      })
+      .catch(() => {
+        if (!cancelled) setReady(true);
+      });
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void loadPersistedInfluencerLink().then((profile) => {
+        if (profile?.influencerId) void syncSavedId(profile.influencerId);
+      });
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [syncSavedId]);
+
+  const linkFromInput = useCallback(
+    async (raw: string): Promise<LinkResult> => {
+      const es = language === 'es';
+      const parsed = parseInfluencerProfileInput(raw);
+      if (!parsed) {
+        return {
+          ok: false,
+          error: es
+            ? 'Pega el enlace del perfil, por ejemplo damecodigo.com/influencer/tu-nombre'
+            : 'Paste the profile link, for example damecodigo.com/influencer/your-name',
+        };
+      }
+      const res =
+        parsed.kind === 'slug'
+          ? await getInfluencerBySlug(parsed.slug)
+          : await getInfluencerById(parsed.influencerId);
+      if (!res.ok || !res.influencer) {
+        return {
+          ok: false,
+          error:
+            res.error ||
+            (es ? 'No encontramos ese perfil de influencer' : 'We could not find that influencer profile'),
+        };
+      }
+      const profile = profileFromDoc(
+        res.influencer,
+        parsed.kind === 'slug' ? parsed.slug : ''
+      );
+      if (!profile) {
+        return {
+          ok: false,
+          error: es ? 'El perfil no tiene un id válido' : 'That profile does not have a valid id',
+        };
+      }
+      await setLinkedInfluencerProfile(profile);
+      setLinked(profile);
+      return { ok: true };
+    },
+    [language]
+  );
+
+  const clearLink = useCallback(async () => {
+    await clearLinkedInfluencerProfile();
+    setLinked(null);
+  }, []);
+
+  const value = useMemo<InfluencerLinkContextValue>(
+    () => ({
+      ready,
+      linked,
+      influencerMode: linked != null,
+      linkFromInput,
+      clearLink,
+    }),
+    [ready, linked, linkFromInput, clearLink]
+  );
+
+  return <InfluencerLinkContext.Provider value={value}>{children}</InfluencerLinkContext.Provider>;
+}
+
+export function useInfluencerLink(): InfluencerLinkContextValue {
+  const ctx = useContext(InfluencerLinkContext);
+  if (!ctx) {
+    throw new Error('useInfluencerLink must be used within InfluencerLinkProvider');
+  }
+  return ctx;
+}

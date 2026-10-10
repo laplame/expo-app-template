@@ -28,6 +28,7 @@
         <key>CFBundleURLSchemes</key>
         <array>
           <string>com.shatec.link4deal</string>
+          <string>damecodigo</string>
         </array>
       </dict>
     </array>

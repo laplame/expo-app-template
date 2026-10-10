@@ -155,6 +155,7 @@ export interface AuthRegisterFromKycBody {
   email?: string;
   firstName: string;
   lastName?: string;
+  dateOfBirth?: string;
 }
 
 /**
@@ -176,6 +177,7 @@ export async function authRegisterFromKyc(body: AuthRegisterFromKycBody): Promis
         email: body.email?.trim() || undefined,
         firstName: body.firstName.trim(),
         lastName: body.lastName?.trim() || undefined,
+        dateOfBirth: body.dateOfBirth?.trim() || undefined,
       }),
     });
     const json = await parseJson(res);

@@ -20,6 +20,7 @@ import {
   WALLET_REMINDER_BULLETS,
   WALLET_DISCLOSURE_UI,
 } from './walletDisclosureCopy';
+import { FEATURE_CRYPTO } from '../features';
 
 interface WalletDisclosureContextValue {
   /** Llamar cuando la pantalla Wallet recibe foco */
@@ -52,6 +53,11 @@ export function WalletDisclosureProvider({ children }: { children: React.ReactNo
   const skipReminderAfterComplete = useRef(false);
 
   useEffect(() => {
+    // Build de Play: nunca muestra el aviso de wallet (sin funciones cripto en el front).
+    if (!FEATURE_CRYPTO) {
+      setAckLoaded(true);
+      return;
+    }
     let cancelled = false;
     getWalletDisclosuresAck().then((ack) => {
       if (cancelled) return;
@@ -81,6 +87,7 @@ export function WalletDisclosureProvider({ children }: { children: React.ReactNo
   }, []);
 
   const notifyWalletScreenFocused = useCallback(() => {
+    if (!FEATURE_CRYPTO) return;
     if (!ackLoaded) return;
     if (!disclosuresAck) {
       setFullFlowVisible(true);

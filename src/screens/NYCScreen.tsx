@@ -232,6 +232,7 @@ export default function NYCScreen() {
         firstName: firstName || fullName || 'Usuario',
         lastName: rest.join(' ') || undefined,
         phone: data.phone?.trim() || undefined,
+        dateOfBirth: data.dateOfBirth?.trim() || undefined,
       });
     });
 

@@ -35,7 +35,16 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
-# APKs generados localmente (ver BUILD_APK.md)
+# APKs y bundles generados localmente (ver BUILD_APK.md)
 damecodigo_*.apk
+damecodigo_*.aab
 damecodigo-latest.apk
+damecodigo-*-latest.apk
+damecodigo-*-latest.aab
 build-*.apk
+damecodigo-install.apk
+*.apk.idsig
+
+# Clave de subida a Play. No va al repositorio.
+android/app/release.keystore
+android/keystore.properties

@@ -121,7 +121,37 @@ export async function deleteWalletFromBackend(address: string): Promise<{ ok: bo
   }
 }
 
-/** Solo el estado (complete/pending) — nunca envía nombre/teléfono/fecha de nacimiento. */
+/** Los tres datos mínimos de NYC: nombre, teléfono y fecha de nacimiento. */
+export async function setMinimumKycOnBackend(input: {
+  fullName: string;
+  phone: string;
+  dateOfBirth: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const token = await getAuthAccessToken();
+    if (!token) return { ok: false, error: 'No session' };
+    const res = await fetch(`${IDENTITY_API}/kyc-minimum`, {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        fullName: input.fullName.trim(),
+        phone: input.phone.trim(),
+        dateOfBirth: input.dateOfBirth.trim(),
+      }),
+    });
+    const json = await parseJsonSafe(res);
+    if (!res.ok || json.success !== true) return { ok: false, error: json.message ?? `HTTP ${res.status}` };
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Network error' };
+  }
+}
+
+/** Solo el estado (complete/pending). Los tres datos mínimos van por setMinimumKycOnBackend. */
 export async function setKycStatusOnBackend(complete: boolean): Promise<{ ok: boolean; error?: string }> {
   try {
     const token = await getAuthAccessToken();

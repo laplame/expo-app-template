@@ -6,6 +6,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { resolveAppBackgroundSource } from '../constants/appBackground';
 import Animated, {
   Easing,
   runOnJS,
@@ -68,7 +69,7 @@ export default function CollapsibleBottomPanel({
   return (
     <Animated.View style={[styles.shell, { bottom }, style, animatedStyle]}>
       <ImageBackground
-        source={{ uri: backgroundUri }}
+        source={resolveAppBackgroundSource(backgroundUri)}
         style={styles.bg}
         resizeMode="cover"
         imageStyle={styles.image}

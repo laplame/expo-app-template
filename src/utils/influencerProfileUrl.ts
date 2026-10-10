@@ -36,6 +36,44 @@ function normalizeSlug(value: string): string {
   return value.trim().toLowerCase().replace(/^@/, '').replace(/\s+/g, '');
 }
 
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
+
+/**
+ * Acepta el enlace público (`/influencer/:slug`), la vista en vivo
+ * (`?influencerId=`), un slug suelto o un id de Mongo.
+ */
+export function parseInfluencerProfileInput(
+  raw: string
+): { kind: 'slug'; slug: string } | { kind: 'id'; influencerId: string } | null {
+  const text = raw.trim();
+  if (!text) return null;
+
+  const idFromQuery = text.match(/[?&]influencerId=([a-f0-9]{24})/i);
+  if (idFromQuery?.[1]) return { kind: 'id', influencerId: idFromQuery[1].toLowerCase() };
+
+  const fromPath = text.match(/\/influencer\/([^/?#\s]+)/i);
+  if (fromPath?.[1]) {
+    let slug = fromPath[1];
+    try {
+      slug = decodeURIComponent(slug);
+    } catch {
+      // se queda el segmento crudo
+    }
+    slug = slug.replace(/^@/, '').trim().toLowerCase();
+    if (!slug || slug === 'me' || slug === 'auth') return null;
+    if (OBJECT_ID.test(slug)) return { kind: 'id', influencerId: slug };
+    if (slug.length >= 2) return { kind: 'slug', slug: slug.slice(0, 64) };
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(text)) return null;
+
+  const bare = text.replace(/^@/, '').trim().toLowerCase();
+  if (OBJECT_ID.test(bare)) return { kind: 'id', influencerId: bare };
+  if (/^[a-z0-9][a-z0-9_-]{1,63}$/.test(bare)) return { kind: 'slug', slug: bare };
+  return null;
+}
+
 /** ¿Parece código QR/campaña (ej. DNF9YTP2) y no slug de perfil web? */
 function looksLikeQrShortCode(value: string): boolean {
   const s = value.trim();

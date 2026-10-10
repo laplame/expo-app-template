@@ -12,7 +12,9 @@ import {
   syncWalletsToBackend,
   deleteWalletFromBackend,
   setKycStatusOnBackend,
+  setMinimumKycOnBackend,
 } from './userIdentityApi';
+import { getKycForm } from './storage';
 
 /**
  * Punto de entrada para mantener wallets + KYC persistentes en el backend además de
@@ -74,7 +76,18 @@ export async function setDefaultWalletAddressAndSync(id: string): Promise<void> 
   });
 }
 
-/** Llamar cuando el KYC local pasa a completo — solo sube el estado (booleano), nunca los datos. */
+/** Sube el estado y, si están los tres mínimos, nombre, teléfono y fecha de nacimiento. */
 export async function pushKycCompleteToBackend(complete: boolean): Promise<void> {
   void setKycStatusOnBackend(complete);
+  if (!complete) return;
+  try {
+    const form = await getKycForm();
+    const fullName = (form.fullName ?? '').trim();
+    const phone = (form.phone ?? '').trim();
+    const dateOfBirth = (form.dateOfBirth ?? '').trim();
+    if (!fullName || !phone || !dateOfBirth) return;
+    await setMinimumKycOnBackend({ fullName, phone, dateOfBirth });
+  } catch {
+    // best-effort: el formulario local ya quedó guardado
+  }
 }

@@ -13,15 +13,20 @@ import {
   appendWalletLedgerEntry,
   getRemoteLuxaeBalanceCache,
   setRemoteLuxaeBalanceCache,
+  getPointsWithdrawalOffset,
+  setPointsWithdrawalOffset,
 } from '../services/storage';
 import type { WalletLedgerKind } from '../services/storage';
 import { fetchRemoteWalletBalance } from '../services/walletBalanceApi';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
+import { FEATURE_CRYPTO } from '../features';
 
 const USD_TO_MXN = 17;
 
-/** 1 LUXAE = 1 USD → 25 = 25 USD (bono de bienvenida); nombre ERC-20 en cadena: LXD */
+/** 1 unidad de saldo = 1 USD → 25 = 25 USD (bono de bienvenida). */
 const LUXAE_PRICE_USD = 1;
+/** Mínimo de puntos para un retiro. */
+export const MIN_WITHDRAW_POINTS = 2000;
 const WELCOME_BONUS_LUXAE = 25;
 
 /** Billetera empieza en 0; solo saldo token (storage) y MetaMask al conectar suman al total. */
@@ -83,7 +88,7 @@ interface WalletBalanceContextData {
     amount: number,
     ledger?: { kind?: WalletLedgerKind; titleEs: string; titleEn: string; details?: string }
   ) => Promise<number>;
-  /** Resta saldo LUXAE y registra pago o redención en el historial de Billetera. */
+  /** Resta saldo y registra pago o redención en el historial de puntos. */
   subtractLuxaeBalance: (
     amount: number,
     ledger: { kind: 'payment' | 'redemption'; titleEs: string; titleEn: string; details?: string }
@@ -94,6 +99,11 @@ interface WalletBalanceContextData {
   refreshLuxaeBalance: () => Promise<number>;
   /** Consulta el saldo nominal confirmado por servidor (canjes de cupón) y lo suma a `luxaeBalance`. */
   refreshRemoteLuxaeBalance: () => Promise<number>;
+  /**
+   * Retira puntos si el saldo alcanza el mínimo (2,000).
+   * Descuenta primero el saldo local y, si hace falta, deja un ajuste local sobre el saldo remoto.
+   */
+  withdrawPoints: (amount: number) => Promise<'ok' | 'invalid' | 'min' | 'insufficient'>;
 }
 
 export interface WalletBalanceContextValue extends WalletBalanceContextData {
@@ -112,8 +122,10 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   const [error, setError] = useState<string | null>(null);
   const [luxaeBalance, setLuxaeBalanceState] = useState(0);
   const [luxaeHydrated, setLuxaeHydrated] = useState(false);
-  /** Saldo nominal LUXAE confirmado por servidor (canjes de cupón); se suma al local en `luxaeBalance`. */
+  /** Saldo nominal confirmado por servidor (canjes de cupón); se suma al local en `luxaeBalance`. */
   const [remoteLuxaeBalance, setRemoteLuxaeBalanceState] = useState(0);
+  /** Puntos ya retirados que el servidor sigue reportando. */
+  const [withdrawalOffset, setWithdrawalOffsetState] = useState(0);
 
   /** Cola FIFO: todas las lecturas/escrituras del saldo LUXAE pasan aquí para evitar carreras RMW. */
   const luxaeOpsTailRef = useRef(Promise.resolve<void>(undefined));
@@ -137,8 +149,11 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   useEffect(() => {
     let cancelled = false;
     runLuxaeExclusive(async () => {
-      const v = await getLuxaeBalance();
-      if (!cancelled) setLuxaeBalanceState(v);
+      const [v, offset] = await Promise.all([getLuxaeBalance(), getPointsWithdrawalOffset()]);
+      if (!cancelled) {
+        setLuxaeBalanceState(v);
+        setWithdrawalOffsetState(offset);
+      }
       return v;
     })
       .catch(() => {})
@@ -150,16 +165,29 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     };
   }, [runLuxaeExclusive]);
 
+  const remoteRefreshSeqRef = useRef(0);
+  const latestRemoteRef = useRef(0);
+  const remoteNetworkAppliedRef = useRef(false);
   const refreshRemoteLuxaeBalance = useCallback(async (): Promise<number> => {
+    // Build de Play: no consulta el saldo LUXAE remoto (sin funciones cripto en el front).
+    if (!FEATURE_CRYPTO) return latestRemoteRef.current;
+    const seq = ++remoteRefreshSeqRef.current;
     const deviceId = await getOrCreateDeviceId();
     const res = await fetchRemoteWalletBalance(deviceId).catch(() => null);
+    if (seq !== remoteRefreshSeqRef.current) {
+      return latestRemoteRef.current;
+    }
     if (res && res.ok && typeof res.balance === 'number') {
+      remoteNetworkAppliedRef.current = true;
+      latestRemoteRef.current = res.balance;
       setRemoteLuxaeBalanceState(res.balance);
       await setRemoteLuxaeBalanceCache(res.balance);
       return res.balance;
     }
     // Sin red o error del servidor: se conserva el último saldo remoto conocido (no se pone a 0).
     const cached = await getRemoteLuxaeBalanceCache();
+    remoteNetworkAppliedRef.current = true;
+    latestRemoteRef.current = cached;
     setRemoteLuxaeBalanceState(cached);
     return cached;
   }, []);
@@ -168,7 +196,10 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     let cancelled = false;
     (async () => {
       const cached = await getRemoteLuxaeBalanceCache();
-      if (!cancelled) setRemoteLuxaeBalanceState(cached);
+      if (!cancelled && !remoteNetworkAppliedRef.current) {
+        latestRemoteRef.current = cached;
+        setRemoteLuxaeBalanceState(cached);
+      }
     })();
     refreshRemoteLuxaeBalance().catch(() => {});
     return () => {
@@ -177,6 +208,11 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   }, [refreshRemoteLuxaeBalance]);
 
   const fetchPrices = useCallback(async () => {
+    // Build de Play: no consulta precios de criptomonedas (CoinGecko).
+    if (!FEATURE_CRYPTO) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -301,12 +337,45 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     [runLuxaeExclusive]
   );
 
+  const withdrawPoints = useCallback(
+    async (amount: number): Promise<'ok' | 'invalid' | 'min' | 'insufficient'> => {
+      if (!Number.isFinite(amount) || amount <= 0) return 'invalid';
+      const rounded = Math.round(amount * 100) / 100;
+      if (rounded < MIN_WITHDRAW_POINTS) return 'min';
+      return runLuxaeExclusive(async () => {
+        const local = await getLuxaeBalance();
+        const remote = await getRemoteLuxaeBalanceCache();
+        const offset = await getPointsWithdrawalOffset();
+        const available = Math.max(0, local + remote - offset);
+        if (rounded > available + 1e-6) return 'insufficient';
+        const fromLocal = Math.min(local, rounded);
+        const nextLocal = local - fromLocal;
+        await setLuxaeBalance(nextLocal);
+        setLuxaeBalanceState(nextLocal);
+        const remainder = rounded - fromLocal;
+        if (remainder > 0) {
+          const nextOffset = offset + remainder;
+          await setPointsWithdrawalOffset(nextOffset);
+          setWithdrawalOffsetState(nextOffset);
+        }
+        await appendWalletLedgerEntry({
+          kind: 'payment',
+          amountLuxae: -rounded,
+          titleEs: 'Retiro de puntos',
+          titleEn: 'Points withdrawal',
+        });
+        return 'ok';
+      });
+    },
+    [runLuxaeExclusive]
+  );
+
   const value = useMemo(() => {
     const pricesForCalculation: CoinPrices = {
       ...(prices ?? MOCK_PRICES_USD),
       luxae: { usd: LUXAE_PRICE_USD },
     };
-    const combinedLuxaeBalance = luxaeBalance + remoteLuxaeBalance;
+    const combinedLuxaeBalance = Math.max(0, luxaeBalance + remoteLuxaeBalance - withdrawalOffset);
     const totalUsd = computeTotalUsd(pricesForCalculation, combinedLuxaeBalance);
     return {
       prices,
@@ -323,6 +392,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       luxaeHydrated,
       refreshLuxaeBalance,
       refreshRemoteLuxaeBalance,
+      withdrawPoints,
     };
   }, [
     prices,
@@ -331,6 +401,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     fetchPrices,
     luxaeBalance,
     remoteLuxaeBalance,
+    withdrawalOffset,
     grantWelcomeBonus,
     grantThreeFieldsBonus,
     addLuxaeBalance,
@@ -338,6 +409,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     luxaeHydrated,
     refreshLuxaeBalance,
     refreshRemoteLuxaeBalance,
+    withdrawPoints,
   ]);
 
   return (
@@ -374,6 +446,7 @@ export function useWalletBalance(): WalletBalanceContextValue {
       luxaeHydrated: true,
       refreshLuxaeBalance: async () => 0,
       refreshRemoteLuxaeBalance: async () => 0,
+      withdrawPoints: async () => 'invalid',
     };
   }
   const totalDisplay = currency === 'MXN' ? ctx.totalUsd * USD_TO_MXN : ctx.totalUsd;

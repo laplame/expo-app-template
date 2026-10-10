@@ -88,7 +88,7 @@ const translations = (language: 'en' | 'es') => ({
       ? 'El portapapeles no contiene una dirección 0x válida.'
       : 'Clipboard does not contain a valid 0x address.',
   generating: language === 'es' ? 'Generando...' : 'Generating...',
-  link4dealError: language === 'es' ? 'No se pudo crear la billetera.' : 'Could not create wallet.',
+  link4dealError: language === 'es' ? 'No se pudo crear la cuenta.' : 'Could not create the account.',
   pasteReading: language === 'es' ? 'Leyendo...' : 'Reading...',
 });
 

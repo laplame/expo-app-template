@@ -7,6 +7,7 @@ import {
   type InfluencerTokenTotal,
   type InfluencerCouponActivityCounts,
 } from '../services/influencersApi';
+import { FEATURE_CRYPTO } from '../features';
 
 type Props = {
   language: 'es' | 'en';
@@ -66,7 +67,7 @@ export default function InfluencerTokenStatsCard({ language, brand, influencerId
     let cancelled = false;
     setLoading(true);
     Promise.all([
-      getInfluencerTokenTotal(influencerId),
+      FEATURE_CRYPTO ? getInfluencerTokenTotal(influencerId) : Promise.resolve({ ok: false as const }),
       getInfluencerCouponsActivityCounts(influencerId),
     ]).then(([tokenRes, activityRes]) => {
       if (cancelled) return;
@@ -111,6 +112,7 @@ export default function InfluencerTokenStatsCard({ language, brand, influencerId
         </HStack>
       ) : (
         <VStack space="sm">
+          {FEATURE_CRYPTO ? (
           <Box bg="#f5f3ff" borderRadius="$lg" p="$3" borderWidth={1} borderColor="#ddd6fe">
             <HStack justifyContent="space-between" alignItems="flex-start">
               <VStack>
@@ -141,6 +143,7 @@ export default function InfluencerTokenStatsCard({ language, brand, influencerId
                   : strings.disclaimerNormal}
             </Text>
           </Box>
+          ) : null}
 
           <HStack space="sm">
             <Box flex={1} bg="$backgroundLight50" borderRadius="$lg" p="$2.5" borderWidth={1} borderColor="$borderLight200">

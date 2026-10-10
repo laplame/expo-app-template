@@ -34,10 +34,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DrawerActions, useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SimplePool, finalizeEvent, getPublicKey, nip05, nip18, nip25 } from 'nostr-tools';
+import { resolveAppBackgroundSource } from '../constants/appBackground';
 import { useSettings } from '../context/SettingsContext';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { getNetworkP2PStrings } from '../i18n/uiStrings';
+import { FEATURE_CRYPTO } from '../features';
 import { DEFAULT_NOSTR_RELAYS } from '../services/nostrRelays';
 import {
   buildNostrFeedCacheKey,
@@ -93,6 +95,9 @@ import {
   uploadMediaToCloudinary,
 } from '../services/cloudinary';
 import { buildNostrNoteFromMedia } from '../utils/nostrComposeMedia';
+import PromotionCard from '../components/PromotionCard';
+import { getPromotions, type ApiPromotionDoc } from '../services/promotionsApi';
+import { getCachedPromotions, setCachedPromotions } from '../services/storage';
 
 const MAX_COMPOSE_ATTACHMENTS = 4;
 
@@ -492,6 +497,7 @@ export default function NetworkP2PScreen() {
 
   const [feedMode, setFeedMode] = useState<NostrFeedMode>('latest');
   const [following, setFollowing] = useState<string[]>([]);
+  const [followingPromos, setFollowingPromos] = useState<ApiPromotionDoc[]>([]);
   const [hashtagState, setHashtagState] = useState('');
   const [followInput, setFollowInput] = useState('');
   const [searchTagInput, setSearchTagInput] = useState('');
@@ -761,7 +767,27 @@ export default function NetworkP2PScreen() {
     }, [persistFeedSession])
   );
 
+  useEffect(() => {
+    if (feedMode !== 'following') return;
+    let cancelled = false;
+    getCachedPromotions().then((cached) => {
+      if (!cancelled && Array.isArray(cached) && cached.length > 0) {
+        setFollowingPromos(cached as ApiPromotionDoc[]);
+      }
+    });
+    getPromotions({ limit: 12, page: 1, status: 'active' }).then((res) => {
+      if (cancelled || !res.ok) return;
+      const docs = res.docs ?? [];
+      setFollowingPromos(docs);
+      if (docs.length > 0) void setCachedPromotions(docs);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [feedMode]);
+
   const openWalletSheet = useCallback(async () => {
+    if (!FEATURE_CRYPTO) return;
     const list = await getWalletAddresses();
     setWalletRows(list.map((w) => ({ address: w.address, chain: w.chain })));
     setValueOpen(true);
@@ -1291,9 +1317,11 @@ export default function NetworkP2PScreen() {
             ) : null}
             <View style={styles.actions}>
               <Text style={styles.actionIcon}>💬</Text>
-              <Pressable onPress={openWalletSheet} hitSlop={12}>
-                <Text style={styles.actionIcon}>⚡</Text>
-              </Pressable>
+              {FEATURE_CRYPTO ? (
+                <Pressable onPress={openWalletSheet} hitSlop={12}>
+                  <Text style={styles.actionIcon}>⚡</Text>
+                </Pressable>
+              ) : null}
               <LikeButton
                 liked={likedIds.has(item.id)}
                 loading={reactingId === item.id}
@@ -1480,6 +1508,23 @@ export default function NetworkP2PScreen() {
                   </Pressable>
                 ))}
               </ScrollView>
+            ) : null}
+            {feedMode === 'following' && followingPromos.length > 0 ? (
+              <View style={styles.followingPromos}>
+                <Text style={styles.followingPromosTitle}>{t.followingPromosTitle}</Text>
+                {followingPromos.map((doc) => (
+                  <View key={doc._id} style={styles.followingPromoCard}>
+                    <PromotionCard
+                      doc={doc}
+                      language={language}
+                      fillColumn
+                      onPress={() =>
+                        navigation.navigate('Home', { redeemPromotionId: doc._id })
+                      }
+                    />
+                  </View>
+                ))}
+              </View>
             ) : null}
             {feedMode === 'following' && following.length === 0 ? (
               <Text style={styles.emptyHint}>{t.followingEmpty}</Text>
@@ -1927,15 +1972,17 @@ export default function NetworkP2PScreen() {
               toggleKycPanel();
             }}
           />
+          {FEATURE_CRYPTO ? (
           <SocialDrawerRow
             palette={palette}
             icon="⚡"
-            label={language === 'es' ? 'Billetera' : 'Wallet'}
+            label={language === 'es' ? 'Tus puntos' : 'Your points'}
             onPress={() => {
               setSocialDrawerOpen(false);
               navigation.navigate('Wallet');
             }}
           />
+          ) : null}
           <SocialDrawerRow
             palette={palette}
             icon="◔"
@@ -1956,6 +2003,7 @@ export default function NetworkP2PScreen() {
               toggleEmailDexPanel();
             }}
           />
+          {FEATURE_CRYPTO ? (
           <SocialDrawerRow
             palette={palette}
             icon="◎"
@@ -1966,6 +2014,7 @@ export default function NetworkP2PScreen() {
               toggleConfigPanel();
             }}
           />
+          ) : null}
         </View>
       </SocialLayerDrawer>
 
@@ -2243,7 +2292,7 @@ export default function NetworkP2PScreen() {
         onRequestClose={() => setMyQrOpen(false)}
       >
         <ImageBackground
-          source={{ uri: appBackgroundUri }}
+          source={resolveAppBackgroundSource(appBackgroundUri)}
           style={styles.qrScreenBg}
           resizeMode="cover"
         >
@@ -2455,6 +2504,21 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
     fontSize: 13,
     paddingHorizontal: 14,
     paddingVertical: 8,
+  },
+  followingPromos: {
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  followingPromosTitle: {
+    color: c.text,
+    fontSize: 15,
+    fontWeight: '700',
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+  },
+  followingPromoCard: {
+    paddingHorizontal: 12,
+    marginBottom: 10,
   },
   offlineHintBox: {
     alignItems: 'center',

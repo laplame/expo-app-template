@@ -28,12 +28,20 @@ module.exports = {
       [
         'expo-splash-screen',
         {
-          image: './assets/splash-icon.png',
-          resizeMode: 'contain',
-          backgroundColor: '#00704A',
+          image: './assets/images/app-background.jpg',
+          resizeMode: 'cover',
+          backgroundColor: '#FFFFFF',
+          imageWidth: 200,
         },
       ],
       'expo-secure-store',
+      [
+        'expo-notifications',
+        {
+          color: '#00704A',
+          defaultChannel: 'redemption-alerts',
+        },
+      ],
       'expo-web-browser',
       [
         'expo-camera',

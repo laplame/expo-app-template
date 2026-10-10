@@ -1,30 +1,127 @@
 #!/bin/bash
 
-# Script para generar APK con formato: damecodigo_timestamp.apk
-# Uso: ./build-apk.sh
+# Script para generar APK o AAB de un flavor.
+# Uso: ./build-apk.sh [consumer|influencer] [web|play] [apk|aab]
+#   consumer   — cupones (com.damecodigo.app)
+#   influencer — cupones + panel, monetización y Social Layer
+#                (com.damecodigo.app.influencer)
+#   web        — build completo, con funciones cripto (default)
+#   play       — build para Google Play, sin wallet/saldos/intercambio/LUXAE/
+#                smart contract (backend y sitio web no cambian)
+#   apk        — APK local, firma de depuración (default)
+#   aab        — Android App Bundle para Play, firma de release (upload)
 
 set -e
 
-echo "🔨 Building APK..."
+FLAVOR="${1:-consumer}"
+DISTRIBUTION="${2:-web}"
+FORMAT="${3:-apk}"
+case "$FLAVOR" in
+  consumer|influencer) ;;
+  *)
+    echo "Uso: ./build-apk.sh [consumer|influencer] [web|play] [apk|aab]"
+    exit 1
+    ;;
+esac
+case "$DISTRIBUTION" in
+  web|play) ;;
+  *)
+    echo "Uso: ./build-apk.sh [consumer|influencer] [web|play] [apk|aab]"
+    exit 1
+    ;;
+esac
+case "$FORMAT" in
+  apk|aab) ;;
+  *)
+    echo "Uso: ./build-apk.sh [consumer|influencer] [web|play] [apk|aab]"
+    exit 1
+    ;;
+esac
 
-# Generar timestamp
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+if [ "$FORMAT" = "aab" ]; then
+  echo "🔨 Building AAB ($FLAVOR, $DISTRIBUTION, firma de publicación)..."
+elif [ "$DISTRIBUTION" = "play" ]; then
+  echo "🔨 Building APK ($FLAVOR, Play-safe: sin funciones cripto)..."
+else
+  echo "🔨 Building APK ($FLAVOR, $DISTRIBUTION)..."
+fi
+
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-APK_NAME="damecodigo_${TIMESTAMP}.apk"
+ARTIFACT_NAME="damecodigo_${FLAVOR}_${DISTRIBUTION}_${TIMESTAMP}.${FORMAT}"
+GENERATED="$ROOT/src/appFlavor.generated.ts"
+PREV_GENERATED="$(cat "$GENERATED")"
+DIST_GENERATED="$ROOT/src/distribution.generated.ts"
+PREV_DIST_GENERATED="$(cat "$DIST_GENERATED")"
 
-# Ir al directorio android y construir
-cd android
-./gradlew assembleRelease
+restore_flavor_file() {
+  printf '%s\n' "$PREV_GENERATED" > "$GENERATED"
+  printf '%s\n' "$PREV_DIST_GENERATED" > "$DIST_GENERATED"
+}
+trap restore_flavor_file EXIT
 
-# Mover APK al root con el nombre correcto
-cd ..
-mv android/app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+cat > "$GENERATED" <<EOF
+// Lo reescribe build-apk.sh al compilar cada flavor. En desarrollo queda en consumer.
+export const APP_FLAVOR = '${FLAVOR}' as 'consumer' | 'influencer';
+EOF
 
-# Enlace estable en la raíz para instalar sin copiar el nombre con timestamp
-ln -sf "$APK_NAME" damecodigo-latest.apk
+cat > "$DIST_GENERATED" <<EOF
+// Lo reescribe build-apk.sh al compilar. En desarrollo y en el build web queda en 'web'.
+export const DISTRIBUTION = '${DISTRIBUTION}' as 'web' | 'play';
+EOF
 
-echo "✅ APK generado: $APK_NAME"
-echo "🔗 Enlace: damecodigo-latest.apk → $APK_NAME"
-echo "📦 Tamaño: $(du -h "$APK_NAME" | cut -f1)"
+VARIANT="$(printf '%s' "$FLAVOR" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+
+# Leído por metro.config.js: excluye del bundle (no solo oculta) los módulos de wallet/cripto.
+export DAMECODIGO_DISTRIBUTION="$DISTRIBUTION"
+
+GRADLE_ARGS=()
+if [ "$FORMAT" = "aab" ]; then
+  GRADLE_TASK="bundle${VARIANT}Release"
+  GRADLE_ARGS+=(-Pdamecodigo.releaseSign=true)
+  SRC_ARTIFACT="$ROOT/android/app/build/outputs/bundle/${FLAVOR}Release/app-${FLAVOR}-release.aab"
+else
+  GRADLE_TASK="assemble${VARIANT}Release"
+  SRC_ARTIFACT="$ROOT/android/app/build/outputs/apk/${FLAVOR}/release/app-${FLAVOR}-release.apk"
+fi
+
+(cd "$ROOT/android" && ./gradlew "$GRADLE_TASK" "${GRADLE_ARGS[@]}")
+
+mv "$SRC_ARTIFACT" "$ROOT/$ARTIFACT_NAME"
+
+# Gradle (minSdk 24) deja el APK solo con firma v2. Varios instaladores
+# responden "problem parsing the package" si falta la firma v1 (JAR).
+if [ "$FORMAT" = "apk" ] && [ -n "${ANDROID_HOME:-}" ]; then
+  APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+  if [ -n "$APKSIGNER" ]; then
+    # minSdk 24 hace que apksigner omita la firma v1 aunque se pida.
+    # --min-sdk-version 21 solo afecta la firma, no el mínimo real de la app.
+    "$APKSIGNER" sign \
+      --ks "$ROOT/android/app/debug.keystore" \
+      --ks-pass pass:android \
+      --key-pass pass:android \
+      --ks-key-alias androiddebugkey \
+      --min-sdk-version 21 \
+      --v1-signing-enabled true \
+      --v2-signing-enabled true \
+      --v3-signing-enabled false \
+      "$ROOT/$ARTIFACT_NAME"
+  fi
+fi
+
+rm -f "$ROOT/damecodigo-${FLAVOR}-latest.${FORMAT}"
+cp -f "$ROOT/$ARTIFACT_NAME" "$ROOT/damecodigo-${FLAVOR}-latest.${FORMAT}"
+# Copia real (no un enlace): si se comparte el atajo, el teléfono recibe el APK completo.
+if [ "$FLAVOR" = "consumer" ] && [ "$FORMAT" = "apk" ]; then
+  rm -f "$ROOT/damecodigo-latest.apk"
+  cp -f "$ROOT/$ARTIFACT_NAME" "$ROOT/damecodigo-latest.apk"
+fi
+
+LABEL=$(printf '%s' "$FORMAT" | tr '[:lower:]' '[:upper:]')
+echo "✅ $LABEL generado: $ARTIFACT_NAME"
+echo "🔗 Enlace: damecodigo-${FLAVOR}-latest.${FORMAT} → $ARTIFACT_NAME"
+echo "📦 Tamaño: $(du -h "$ROOT/$ARTIFACT_NAME" | cut -f1)"
 
 # Limpiar carpetas de build innecesarias
 echo "🧹 Limpiando carpetas de build..."
@@ -45,5 +142,5 @@ rm -rf node_modules/.cache
 
 echo "✨ Limpieza completada"
 echo ""
-echo "📱 APK listo: $APK_NAME"
+echo "📱 $LABEL listo: $ARTIFACT_NAME"
 

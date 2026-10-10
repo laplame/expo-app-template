@@ -1,3 +1,4 @@
+import { getCouponDeviceType } from './deviceIdentity';
 import { getAuthAccessToken } from './storage';
 
 function trimTrailingSlash(value: string): string {
@@ -23,6 +24,14 @@ export interface CreateDiscountQrRequest {
   /** Posición del usuario al solicitar el cupón (validación GPS en servidor). */
   clientLatitude?: number;
   clientLongitude?: number;
+  /** iOS / Android / web y modelo. Lo rellena el cliente si no viene. */
+  deviceType?: {
+    os: string;
+    form: string;
+    brand: string;
+    model: string;
+    osVersion: string;
+  };
 }
 
 export interface CreateDiscountQrResponse {
@@ -138,7 +147,7 @@ export async function createDiscountQrToken(
     const res = await fetch(`${API_BASE_URL}/discount-qr/create`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, deviceType: payload.deviceType ?? getCouponDeviceType() }),
     });
     const json = await parseJsonSafe(res);
     return handleCreateResponse(res, json);
@@ -166,6 +175,12 @@ export async function createDiscountQrTokenGet(
     });
     if (params.clientLatitude != null) q.set('clientLatitude', String(params.clientLatitude));
     if (params.clientLongitude != null) q.set('clientLongitude', String(params.clientLongitude));
+    const device = params.deviceType ?? getCouponDeviceType();
+    if (device.os) q.set('deviceOs', device.os);
+    if (device.form) q.set('deviceForm', device.form);
+    if (device.brand) q.set('deviceBrand', device.brand);
+    if (device.model) q.set('deviceModel', device.model);
+    if (device.osVersion) q.set('deviceOsVersion', device.osVersion);
     const accessToken = await getAuthAccessToken();
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (accessToken?.trim()) headers.Authorization = `Bearer ${accessToken.trim()}`;
@@ -226,6 +241,13 @@ export async function redeemDiscountQrToken(
 export interface IssueDiscountQrByCodeRequest {
   deviceId: string;
   walletAddress?: string;
+  deviceType?: {
+    os: string;
+    form: string;
+    brand: string;
+    model: string;
+    osVersion: string;
+  };
 }
 
 export interface IssueDiscountQrByCodeResponse {
@@ -251,7 +273,7 @@ export async function issueDiscountQrByShortCode(
     const res = await fetch(`${API_BASE_URL}/discount-qr/codes/${encodeURIComponent(code)}/issue`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, deviceType: payload.deviceType ?? getCouponDeviceType() }),
     });
     const json = await parseJsonSafe(res);
     if (!res.ok) {
@@ -272,5 +294,124 @@ export async function issueDiscountQrByShortCode(
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, message: msg || 'Network error' };
+  }
+}
+
+export interface RecentRedemptionRow {
+  couponId: string;
+  usedAt: string | null;
+  promotionId: string | null;
+  shopId: string | null;
+  referralCode: string | null;
+  discountPercentage: number | null;
+  location: { latitude: number; longitude: number } | null;
+  customerUserId: string | null;
+  customerIdentityKind: 'account' | 'guest' | null;
+  customerKyc: { fullName: string; phone: string; dateOfBirth: string } | null;
+  deviceType: {
+    os: string;
+    form: string;
+    brand: string;
+    model: string;
+    osVersion: string;
+  } | null;
+}
+
+/**
+ * GET /api/discount-qr/redemptions/recent — misma lista que redenciones-en-vivo.
+ * Si el servidor exige x-redemptions-api-key, responde 401 y la app usa coupons-activity.
+ */
+export async function getRecentRedemptions(params: {
+  influencerId: string;
+  limit?: number;
+}): Promise<{ ok: boolean; rows?: RecentRedemptionRow[]; unauthorized?: boolean; error?: string }> {
+  const limit = params.limit ?? 40;
+  const qs = new URLSearchParams({
+    limit: String(limit),
+    influencerId: params.influencerId,
+  });
+  try {
+    const res = await fetch(`${API_BASE_URL}/discount-qr/redemptions/recent?${qs.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await parseJsonSafe(res);
+    if (res.status === 401) return { ok: false, unauthorized: true };
+    if (!res.ok || json?.ok === false) {
+      return { ok: false, error: json?.message ?? `HTTP ${res.status}` };
+    }
+    const list: unknown[] = Array.isArray(json?.data) ? json.data : [];
+    const rows: RecentRedemptionRow[] = list
+      .map((raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return null;
+        const row = raw as Record<string, unknown>;
+        const couponId = typeof row.couponId === 'string' ? row.couponId : '';
+        if (!couponId) return null;
+        const discount = Number(row.discountPercentage);
+        const loc = row.location;
+        let location: RecentRedemptionRow['location'] = null;
+        if (loc && typeof loc === 'object') {
+          const latitude = Number((loc as { latitude?: unknown }).latitude);
+          const longitude = Number((loc as { longitude?: unknown }).longitude);
+          if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+            location = { latitude, longitude };
+          }
+        }
+        const kycRaw = row.customerKyc;
+        const customerKyc =
+          kycRaw && typeof kycRaw === 'object'
+            ? {
+                fullName: typeof (kycRaw as { fullName?: unknown }).fullName === 'string'
+                  ? (kycRaw as { fullName: string }).fullName
+                  : '',
+                phone: typeof (kycRaw as { phone?: unknown }).phone === 'string'
+                  ? (kycRaw as { phone: string }).phone
+                  : '',
+                dateOfBirth: typeof (kycRaw as { dateOfBirth?: unknown }).dateOfBirth === 'string'
+                  ? (kycRaw as { dateOfBirth: string }).dateOfBirth
+                  : '',
+              }
+            : null;
+        const kind = row.customerIdentityKind === 'account' || row.customerIdentityKind === 'guest'
+          ? row.customerIdentityKind
+          : null;
+        const deviceRaw = row.deviceType;
+        const deviceType =
+          deviceRaw && typeof deviceRaw === 'object' && typeof (deviceRaw as { os?: unknown }).os === 'string'
+            ? {
+                os: (deviceRaw as { os: string }).os,
+                form: typeof (deviceRaw as { form?: unknown }).form === 'string'
+                  ? (deviceRaw as { form: string }).form
+                  : 'unknown',
+                brand: typeof (deviceRaw as { brand?: unknown }).brand === 'string'
+                  ? (deviceRaw as { brand: string }).brand
+                  : '',
+                model: typeof (deviceRaw as { model?: unknown }).model === 'string'
+                  ? (deviceRaw as { model: string }).model
+                  : '',
+                osVersion: typeof (deviceRaw as { osVersion?: unknown }).osVersion === 'string'
+                  ? (deviceRaw as { osVersion: string }).osVersion
+                  : '',
+              }
+            : null;
+        return {
+          couponId,
+          usedAt: typeof row.usedAt === 'string' ? row.usedAt : null,
+          promotionId: typeof row.promotionId === 'string' ? row.promotionId : null,
+          shopId: typeof row.shopId === 'string' ? row.shopId : null,
+          referralCode: typeof row.referralCode === 'string' ? row.referralCode : null,
+          discountPercentage: Number.isFinite(discount) ? discount : null,
+          location,
+          customerUserId: typeof row.customerUserId === 'string' ? row.customerUserId : null,
+          customerIdentityKind: kind,
+          customerKyc,
+          deviceType,
+        };
+      })
+      .filter((row: RecentRedemptionRow | null): row is RecentRedemptionRow => row != null);
+    return { ok: true, rows };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
   }
 }

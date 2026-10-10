@@ -23,8 +23,10 @@ import type { RootStackParamList } from '../navigation/AppNavigator';
 import * as ImagePicker from 'expo-image-picker';
 import { useSettings } from '../context/SettingsContext';
 import { useWalletBalance, USD_TO_MXN } from '../context/WalletBalanceContext';
+import { useInfluencerLink } from '../context/InfluencerLinkContext';
 import InfluencerCard from '../components/InfluencerCard';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
+import { FEATURE_CRYPTO } from '../features';
 import {
   searchInfluencers,
   analyzeProfileImage,
@@ -35,7 +37,8 @@ import {
   type CreateInfluencerPayload,
 } from '../services/influencersApi';
 import { getAuthAccessToken } from '../services/storage';
-import { openInfluencerProfile } from '../utils/influencerProfileUrl';
+import { getInfluencerProfileUrl, openInfluencerProfile } from '../utils/influencerProfileUrl';
+import { getInfluencersFeedStrings } from '../i18n/uiStrings';
 import { useBrandTheme } from '../theme/useBrandTheme';
 
 const PLATFORM_OPTIONS: { id: InfluencerPlatform; label: string; short: string }[] = [
@@ -93,6 +96,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
   const { language, currency } = useSettings();
   const { brand, brandBg, brandBorder } = useBrandTheme();
   const { addLuxaeBalance } = useWalletBalance();
+  const { linked, linkFromInput } = useInfluencerLink();
 
   const routeParams = route.params;
 
@@ -375,12 +379,27 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
       setCreatedInfluencer(result.data);
       setShowCreateForm(false);
       void openInfluencerProfile(result.data, language);
-      await addLuxaeBalance(INFLUENCER_REWARD_LUXAE, {
-        titleEs: 'Recompensa por registrar influencer',
-        titleEn: 'Reward for registering an influencer',
-      });
-      setRewardAmount(INFLUENCER_REWARD_LUXAE);
-      setShowRewardModal(true);
+      // "Turn on" el perfil recién creado: lo mismo que pegar su propio enlace en la tarjeta
+      // "Tu perfil de influencer" (InfluencersListScreen) — sin esto, crear el perfil no activa
+      // la atribución de ventas a su monetización. Solo si todavía no tiene otro perfil vinculado.
+      if (!linked) {
+        const ownUrl = getInfluencerProfileUrl(result.data);
+        if (ownUrl) {
+          const linkRes = await linkFromInput(ownUrl);
+          if (linkRes.ok) {
+            const s = getInfluencersFeedStrings(language);
+            Alert.alert(s.linkAttributionTitle, s.linkAttributionMessage, [{ text: s.linkAttributionOk }]);
+          }
+        }
+      }
+      if (FEATURE_CRYPTO) {
+        await addLuxaeBalance(INFLUENCER_REWARD_LUXAE, {
+          titleEs: 'Recompensa por registrar influencer',
+          titleEn: 'Reward for registering an influencer',
+        });
+        setRewardAmount(INFLUENCER_REWARD_LUXAE);
+        setShowRewardModal(true);
+      }
       return;
     }
     if (result.duplicate) {
@@ -416,7 +435,7 @@ export default function InfluencerSearchScreen(props: InfluencerSearchScreenProp
     } finally {
       setCreating(false);
     }
-  }, [form, t.ok, language, addLuxaeBalance]);
+  }, [form, t.ok, language, addLuxaeBalance, linked, linkFromInput]);
 
   const resetAndAddAnother = useCallback(() => {
     setCreatedInfluencer(null);

@@ -1,4 +1,5 @@
 import { logPromotionDebug, logPromotionWarn, truncateForLog } from '../utils/uploadPromotionLog';
+import { FEATURE_CRYPTO } from '../features';
 
 function trimTrailingSlash(value: string): string {
   return value.endsWith('/') ? value.slice(0, -1) : value;
@@ -67,6 +68,8 @@ export interface ApiPromotionDoc {
   /** Si el API devuelve coordenadas planas además de storeLocation. */
   storeLatitude?: number;
   storeLongitude?: number;
+  /** Banner alterno sin texto de tokens/cripto, usado en el build de Play si existe. */
+  imagePlaySafeUrl?: string;
   [key: string]: unknown;
 }
 
@@ -87,6 +90,13 @@ export interface GetPromotionsResult {
 }
 
 export function promotionImageUrl(doc: ApiPromotionDoc): string | null {
+  // Build de Play: si el negocio subió un banner alterno sin texto de tokens (campo aditivo
+  // `imagePlaySafeUrl`, aún no expuesto en el formulario de subida), se prioriza sobre el
+  // arte normal. Si no existe, se usa el arte normal (fallback aceptado, ver Paso 2 del cambio).
+  if (!FEATURE_CRYPTO && typeof doc.imagePlaySafeUrl === 'string' && doc.imagePlaySafeUrl) {
+    const playSafeUrl = doc.imagePlaySafeUrl;
+    return playSafeUrl.startsWith('http') ? playSafeUrl : `${SITE_BASE}${playSafeUrl}`;
+  }
   const url = doc.images?.[0]?.url;
   if (!url) return null;
   return url.startsWith('http') ? url : `${SITE_BASE}${url}`;
@@ -174,6 +184,9 @@ export interface PromotionPayload {
   gpsActivationEnabled?: boolean;
   /** Metros; típico 50–50_000. */
   locationRadiusMeters?: number;
+  /** Punto de la tienda. El API los guarda en storeLocation.coordinates. */
+  storeLatitude?: number;
+  storeLongitude?: number;
   /** Cupón físico en tienda vs redirección online. */
   redemptionType?: PromotionRedemptionType;
   fulfillmentType?: PromotionFulfillmentType;
@@ -185,6 +198,11 @@ export interface PromotionPayload {
   ecosystemNative?: boolean;
   hasContract?: boolean;
   sourceChannel?: 'mobile_app' | 'web' | string;
+  /** Id del perfil de influencer que crea la promoción. */
+  submittedByUserId?: string;
+  /** Atribución opcional del modelo (`source` / `medium`). */
+  source?: string;
+  medium?: string;
 }
 
 export interface PromotionImage {
@@ -284,6 +302,8 @@ function promotionPayloadToJson(data: PromotionPayload): Record<string, unknown>
   if (data.locationRadiusMeters != null && data.gpsActivationEnabled) {
     body.locationRadiusMeters = data.locationRadiusMeters;
   }
+  if (data.storeLatitude != null) body.storeLatitude = data.storeLatitude;
+  if (data.storeLongitude != null) body.storeLongitude = data.storeLongitude;
   if (data.redemptionType) body.redemptionType = data.redemptionType;
   if (data.fulfillmentType) body.fulfillmentType = data.fulfillmentType;
   if (data.geoRedemption) body.geoRedemption = data.geoRedemption;
@@ -297,6 +317,9 @@ function promotionPayloadToJson(data: PromotionPayload): Record<string, unknown>
   if (data.ecosystemNative === false) body.ecosystemNative = false;
   if (data.hasContract === false) body.hasContract = false;
   if (data.sourceChannel) body.sourceChannel = data.sourceChannel;
+  if (data.submittedByUserId) body.submittedByUserId = data.submittedByUserId;
+  if (data.source) body.source = data.source;
+  if (data.medium) body.medium = data.medium;
   return body;
 }
 
@@ -327,6 +350,8 @@ function buildPromotionFormData(data: PromotionPayload, images?: PromotionImage[
   if (data.locationRadiusMeters != null && data.gpsActivationEnabled) {
     formData.append('locationRadiusMeters', String(data.locationRadiusMeters));
   }
+  if (data.storeLatitude != null) formData.append('storeLatitude', String(data.storeLatitude));
+  if (data.storeLongitude != null) formData.append('storeLongitude', String(data.storeLongitude));
   if (data.redemptionType) formData.append('redemptionType', data.redemptionType);
   if (data.fulfillmentType) formData.append('fulfillmentType', data.fulfillmentType);
   if (data.geoRedemption) formData.append('geoRedemption', JSON.stringify(data.geoRedemption));
@@ -345,6 +370,9 @@ function buildPromotionFormData(data: PromotionPayload, images?: PromotionImage[
   if (data.ecosystemNative === false) formData.append('ecosystemNative', 'false');
   if (data.hasContract === false) formData.append('hasContract', 'false');
   if (data.sourceChannel) formData.append('sourceChannel', data.sourceChannel);
+  if (data.submittedByUserId) formData.append('submittedByUserId', data.submittedByUserId);
+  if (data.source) formData.append('source', data.source);
+  if (data.medium) formData.append('medium', data.medium);
   if (images?.length) {
     images.forEach((img, i) => {
       formData.append('images', {
@@ -546,5 +574,85 @@ export async function getPromotions(params: GetPromotionsParams = {}): Promise<G
     };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Network error' };
+  }
+}
+
+/** Abierta a todos los influencers, o a una categoría del perfil vinculado. */
+export function promotionIsOpenToInfluencer(
+  doc: ApiPromotionDoc,
+  categories: string[]
+): boolean {
+  if (doc.openToAllInfluencers === true) return true;
+  const openCats = Array.isArray(doc.openToInfluencerCategories)
+    ? doc.openToInfluencerCategories.map((c) => String(c).trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (!openCats.length) return false;
+  const mine = new Set(categories.map((c) => c.trim().toLowerCase()).filter(Boolean));
+  return openCats.some((c) => mine.has(c));
+}
+
+/**
+ * La misma solicitud que el marketplace web (POST /api/promotion-applications),
+ * con el id del perfil vinculado y sin formulario.
+ */
+export async function applyToPromotion(params: {
+  promotionId: string;
+  influencerId: string;
+}): Promise<{ ok: boolean; alreadyApplied?: boolean; status?: string; error?: string }> {
+  try {
+    const body = {
+      promotionId: params.promotionId,
+      influencerProfileId: params.influencerId,
+      contentProposal: '',
+      platforms: [] as string[],
+      estimatedReach: 0,
+      pricing: { type: 'commission', amount: 0, currency: 'MXN' },
+      timeline: { startDate: '', endDate: '', deliverables: [] as string[] },
+      additionalNotes: 'Aplicación con un clic desde la app',
+    };
+    const fd = new FormData();
+    fd.append('application', JSON.stringify(body));
+    const res = await fetch(`${API_BASE}/promotion-applications`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: fd,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || (json as { success?: boolean }).success === false) {
+      return {
+        ok: false,
+        error: (json as { message?: string }).message || `HTTP ${res.status}`,
+      };
+    }
+    const data = (json as { data?: { status?: string; alreadyApplied?: boolean } }).data;
+    return {
+      ok: true,
+      alreadyApplied: data?.alreadyApplied === true,
+      status: typeof data?.status === 'string' ? data.status : undefined,
+    };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
+  }
+}
+
+/** GET /api/promotions/active — el mismo listado que damecodigo.com/marketplace. */
+export async function getMarketplacePromotions(limit = 50): Promise<GetPromotionsResult> {
+  try {
+    const res = await fetch(`${PROMOTIONS_API}/active?limit=${limit}&page=1`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: (json as { message?: string }).message || `HTTP ${res.status}` };
+    }
+    const data = (json as { data?: { docs?: unknown; totalDocs?: number } }).data;
+    const docsRaw = data?.docs ?? [];
+    const docs = Array.isArray(docsRaw) ? (docsRaw as ApiPromotionDoc[]) : [];
+    return { ok: true, docs, totalDocs: data?.totalDocs ?? docs.length };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
   }
 }

@@ -23,9 +23,10 @@ import {
   getLocationRadiusFromDoc,
 } from '../services/promotionsApi';
 import { haversineMeters } from '../utils/geo';
-import MapView, { Marker } from 'react-native-maps';
+import MapView, { Marker, Polyline } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useBrandTheme } from '../theme/useBrandTheme';
+import { getNearbyRoutes, type ExperienceRouteDoc } from '../services/experienceRoutesApi';
 
 export interface Promotion {
   id: string;
@@ -96,6 +97,14 @@ function getTranslations(language: 'en' | 'es') {
       withinRadius: 'Dentro del radio',
       getCoupon: 'Ver cupón',
       tooFarForCoupon: 'Acércate al local para ver el cupón',
+      drops: 'Drops',
+      experiences: 'Experiencias',
+      loadingRoutes: 'Cargando rutas...',
+      noRoutes: 'No hay rutas cerca de ti',
+      stops: 'paradas',
+      minutes: 'min a pie',
+      viewRoute: 'Ver ruta',
+      completedBy: 'personas la completaron',
     };
   }
   return {
@@ -111,6 +120,14 @@ function getTranslations(language: 'en' | 'es') {
     withinRadius: 'Within radius',
     getCoupon: 'View coupon',
     tooFarForCoupon: 'Get closer to the store to view the coupon',
+    drops: 'Drops',
+    experiences: 'Experiences',
+    loadingRoutes: 'Loading routes...',
+    noRoutes: 'No routes near you',
+    stops: 'stops',
+    minutes: 'min on foot',
+    viewRoute: 'View route',
+    completedBy: 'people completed it',
   };
 }
 
@@ -123,6 +140,9 @@ export default function PromotionsMapScreen() {
   const [promotions, setPromotions] = useState<(Promotion & { distanceKm: number | null })[]>([]);
   const [loading, setLoading] = useState(true);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [mapMode, setMapMode] = useState<'drops' | 'experiences'>('drops');
+  const [routes, setRoutes] = useState<ExperienceRouteDoc[]>([]);
+  const [loadingRoutes, setLoadingRoutes] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -164,6 +184,21 @@ export default function PromotionsMapScreen() {
     return () => { mounted = false; };
   }, []);
 
+  useEffect(() => {
+    if (mapMode !== 'experiences') return;
+    let cancelled = false;
+    setLoadingRoutes(true);
+    const center = userLocation ?? DEFAULT_COORDS;
+    getNearbyRoutes({ lat: center.lat, lng: center.lng }).then((res) => {
+      if (cancelled) return;
+      setRoutes(res.ok ? res.routes ?? [] : []);
+      setLoadingRoutes(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mapMode, userLocation]);
+
   const openDirections = (promo: Promotion & { distanceKm: number | null }) => {
     const dest = `${promo.latitude},${promo.longitude}`;
     let url: string;
@@ -186,7 +221,10 @@ export default function PromotionsMapScreen() {
   };
 
   const mapRegion = useMemo(() => {
-    const points = [...promotions.map((p) => ({ lat: p.latitude, lng: p.longitude }))];
+    const points =
+      mapMode === 'experiences'
+        ? routes.flatMap((r) => r.stops.map((s) => ({ lat: s.latitude, lng: s.longitude })))
+        : promotions.map((p) => ({ lat: p.latitude, lng: p.longitude }));
     if (userLocation) points.push(userLocation);
     if (points.length === 0) return { latitude: DEFAULT_COORDS.lat, longitude: DEFAULT_COORDS.lng, latitudeDelta: 0.05, longitudeDelta: 0.05 };
     const lats = points.map((p) => p.lat);
@@ -202,7 +240,7 @@ export default function PromotionsMapScreen() {
       latitudeDelta: Math.max(0.05, maxLat - minLat + padding),
       longitudeDelta: Math.max(0.05, maxLng - minLng + padding),
     };
-  }, [promotions, userLocation]);
+  }, [promotions, routes, mapMode, userLocation]);
 
   const MapSection = () => {
     if (Platform.OS === 'web') {
@@ -216,22 +254,57 @@ export default function PromotionsMapScreen() {
       );
     }
     return (
-      <Box height={240} width="100%" borderBottomWidth={1} borderBottomColor="$borderLight200" overflow="hidden">
+      <Box height={280} width="100%" borderBottomWidth={1} borderBottomColor="$borderLight200" overflow="hidden">
         <MapView
+          key={mapMode}
           style={styles.map}
           initialRegion={mapRegion}
           showsUserLocation={!!userLocation}
           showsMyLocationButton
         >
-          {promotions.map((promo) => (
-            <Marker
-              key={promo.id}
-              coordinate={{ latitude: promo.latitude, longitude: promo.longitude }}
-              title={language === 'es' ? promo.nameEs : promo.name}
-              description={promo.address}
-              pinColor={brand}
-            />
-          ))}
+          {mapMode === 'drops'
+            ? promotions.map((promo) => (
+                <Marker
+                  key={promo.id}
+                  coordinate={{ latitude: promo.latitude, longitude: promo.longitude }}
+                  title={language === 'es' ? promo.nameEs : promo.name}
+                  description={promo.address}
+                  pinColor={brand}
+                />
+              ))
+            : routes.flatMap((r) => [
+                <Polyline
+                  key={`${r.slug}-line`}
+                  coordinates={r.stops.map((s) => ({ latitude: s.latitude, longitude: s.longitude }))}
+                  strokeColor={brand}
+                  strokeWidth={2}
+                  lineDashPattern={[6, 6]}
+                />,
+                ...r.stops.map((stop) => (
+                  <Marker
+                    key={`${r.slug}-${stop.order}`}
+                    coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
+                    title={`${r.title} · ${language === 'es' ? 'parada' : 'stop'} ${stop.order}`}
+                    description={stop.activity}
+                    onPress={() => (navigation as any).navigate('Route', { slug: r.slug })}
+                  >
+                    <Box
+                      bg={brand}
+                      borderRadius="$full"
+                      w={26}
+                      h={26}
+                      justifyContent="center"
+                      alignItems="center"
+                      borderWidth={2}
+                      borderColor="$white"
+                    >
+                      <Text color="$white" fontWeight="$bold" fontSize="$xs">
+                        {stop.order}
+                      </Text>
+                    </Box>
+                  </Marker>
+                )),
+              ])}
         </MapView>
       </Box>
     );
@@ -241,6 +314,41 @@ export default function PromotionsMapScreen() {
     <Box flex={1} bg="$white">
       <StatusBar style="dark" />
       <VStack flex={1}>
+        <HStack
+          space="sm"
+          p="$3"
+          bg="$white"
+          borderBottomWidth={1}
+          borderBottomColor="$borderLight200"
+        >
+          <Pressable
+            onPress={() => setMapMode('drops')}
+            bg={mapMode === 'drops' ? brand : '$backgroundLight100'}
+            borderRadius="$full"
+            px="$4"
+            py="$2"
+            flex={1}
+            alignItems="center"
+          >
+            <Text fontSize="$sm" fontWeight="$bold" color={mapMode === 'drops' ? '$white' : '$textLight700'}>
+              {t.drops}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setMapMode('experiences')}
+            bg={mapMode === 'experiences' ? brand : '$backgroundLight100'}
+            borderRadius="$full"
+            px="$4"
+            py="$2"
+            flex={1}
+            alignItems="center"
+          >
+            <Text fontSize="$sm" fontWeight="$bold" color={mapMode === 'experiences' ? '$white' : '$textLight700'}>
+              {t.experiences}
+            </Text>
+          </Pressable>
+        </HStack>
+
         <MapSection />
 
         <ScrollView flex={1} contentContainerStyle={{ padding: 16, paddingBottom: 24 }}>
@@ -251,7 +359,67 @@ export default function PromotionsMapScreen() {
             {t.subtitle}
           </Text>
 
-          {loading ? (
+          {mapMode === 'experiences' ? (
+            loadingRoutes ? (
+              <Box py="$8" alignItems="center">
+                <Text color="$textLight500">{t.loadingRoutes}</Text>
+              </Box>
+            ) : routes.length === 0 ? (
+              <Box py="$8" alignItems="center">
+                <Text color="$textLight500">{t.noRoutes}</Text>
+              </Box>
+            ) : (
+              <VStack space="md">
+                {routes.map((r) => (
+                  <Box
+                    key={r.slug}
+                    bg="$backgroundLight50"
+                    borderRadius="$lg"
+                    p="$4"
+                    borderLeftWidth={4}
+                    borderLeftColor={brand}
+                  >
+                    <Text fontSize="$lg" fontWeight="$bold" color="$textLight900">
+                      {r.title}
+                    </Text>
+                    {!!r.description && (
+                      <Text fontSize="$sm" color="$textLight600" mt="$1">
+                        {r.description}
+                      </Text>
+                    )}
+                    <HStack space="sm" flexWrap="wrap" mt="$2">
+                      <Text fontSize="$xs" color="$textLight500">
+                        {r.stopsCount} {t.stops}
+                      </Text>
+                      {r.estimatedDurationMinutes != null && (
+                        <Text fontSize="$xs" color="$textLight500">
+                          · {r.estimatedDurationMinutes} {t.minutes}
+                        </Text>
+                      )}
+                      {r.completedCount > 0 && (
+                        <Text fontSize="$xs" color="$textLight500">
+                          · {r.completedCount} {t.completedBy}
+                        </Text>
+                      )}
+                    </HStack>
+                    <Pressable
+                      onPress={() => (navigation as any).navigate('Route', { slug: r.slug })}
+                      bg={brand}
+                      borderRadius="$md"
+                      px="$3"
+                      py="$2"
+                      mt="$3"
+                      alignSelf="flex-start"
+                    >
+                      <Text fontSize="$sm" color="$white" fontWeight="$medium">
+                        {t.viewRoute}
+                      </Text>
+                    </Pressable>
+                  </Box>
+                ))}
+              </VStack>
+            )
+          ) : loading ? (
             <Box py="$8" alignItems="center">
               <Text color="$textLight500">{language === 'es' ? 'Cargando promociones...' : 'Loading promotions...'}</Text>
             </Box>

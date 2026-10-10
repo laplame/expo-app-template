@@ -19,6 +19,7 @@ import { useSettings, Language, Currency, type AppThemeId } from '../context/Set
 import { getAppTheme } from '../theme/appThemes';
 import AppThemePicker from '../components/AppThemePicker';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
+import { FEATURE_CRYPTO } from '../features';
 import { getPreferredMall, setPreferredMall, type PreferredMall } from '../services/storage';
 import { getStoresNearUser } from '../data/nearbyStores';
 import {
@@ -33,7 +34,9 @@ import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import {
   APP_BACKGROUND_PRESETS,
   DEFAULT_APP_BACKGROUND_URI,
+  isBundledAppBackground,
   normalizeAppBackgroundUri,
+  resolveAppBackgroundSource,
 } from '../constants/appBackground';
 
 export default function SettingsScreen() {
@@ -198,8 +201,8 @@ export default function SettingsScreen() {
     paymentLimitTitle: language === 'es' ? `Límite de pago (${TOKEN_SYMBOL})` : `Payment limit (${TOKEN_SYMBOL})`,
     paymentLimitHint:
       language === 'es'
-        ? 'Máximo por operación al usar «Pagar» en el QR de identificación. Si el importe lo supera, se te pedirá ir a Billetera.'
-        : 'Maximum per transaction when using “Pay” on the ID QR. If the amount exceeds it, you will be prompted to open Wallet.',
+        ? 'Máximo por operación al usar «Pagar» en el QR de identificación. Si el importe lo supera, se te pedirá ir a Tus puntos.'
+        : 'Maximum per transaction when using “Pay” on the identification QR. If the amount exceeds it, you will be prompted to open Your points.',
     paymentLimitSave: language === 'es' ? 'Guardar límite' : 'Save limit',
     paymentLimitSaved: language === 'es' ? 'Límite guardado' : 'Limit saved',
     paymentLimitInvalid: language === 'es' ? 'Introduce un número entero ≥ 1' : 'Enter a whole number ≥ 1',
@@ -284,14 +287,16 @@ export default function SettingsScreen() {
               {t.backgroundHint}
             </Text>
             <Image
-              source={{ uri: backgroundDraft }}
+              source={resolveAppBackgroundSource(backgroundDraft)}
               style={{ width: '100%', height: 100, borderRadius: 12 }}
               resizeMode="cover"
             />
             <VStack space="xs">
               {APP_BACKGROUND_PRESETS.map((preset) => {
                 const label = language === 'es' ? preset.labelEs : preset.labelEn;
-                const selected = backgroundDraft === preset.uri;
+                const selected = isBundledAppBackground(preset.uri)
+                  ? isBundledAppBackground(backgroundDraft)
+                  : backgroundDraft === preset.uri;
                 return (
                   <Pressable
                     key={preset.id}
@@ -313,7 +318,7 @@ export default function SettingsScreen() {
             </VStack>
             <Input variant="outline" size="md">
               <InputField
-                value={backgroundDraft}
+                value={isBundledAppBackground(backgroundDraft) ? '' : backgroundDraft}
                 onChangeText={setBackgroundDraft}
                 placeholder={t.backgroundUrlPh}
                 autoCapitalize="none"
@@ -442,6 +447,7 @@ export default function SettingsScreen() {
           </VStack>
 
           {/* Límite de pago LUXAE */}
+          {FEATURE_CRYPTO ? (
           <VStack space="sm">
             <Text fontSize="$lg" fontWeight="$bold" color={settingsTitleColor}>
               {t.paymentLimitTitle}
@@ -479,6 +485,7 @@ export default function SettingsScreen() {
               </Button>
             </HStack>
           </VStack>
+          ) : null}
 
           {/* BizneAI: cafés (programa 10 = 1) — fuente https://bizneai.com/api/shop */}
           <VStack space="sm">

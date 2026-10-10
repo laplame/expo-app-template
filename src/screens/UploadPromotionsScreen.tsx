@@ -35,6 +35,7 @@ import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSettings } from '../context/SettingsContext';
 import { useWalletBalance, USD_TO_MXN } from '../context/WalletBalanceContext';
+import { FEATURE_CRYPTO } from '../features';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
 import {
   postPromotion,
@@ -680,7 +681,7 @@ export default function UploadPromotionsScreen() {
         const promoId = String(resultData.id ?? resultData._id ?? '');
         const serverMode = String(resultData.mode ?? '').toLowerCase();
         const isSimulated = serverMode === 'simulated' || promoId.startsWith('sim-');
-        if (!isSimulated) {
+        if (!isSimulated && FEATURE_CRYPTO) {
           await addLuxaeBalance(10, {
             titleEs: 'Recompensa por subir promoción',
             titleEn: 'Reward for uploading a promotion',

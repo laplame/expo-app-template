@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert } from 'react-native';
 import { Box, Text, VStack, HStack, Button, ButtonText } from '@gluestack-ui/themed';
 import type { InfluencerSettlementsConfig } from '../services/influencerAppApi';
+import { FEATURE_CRYPTO } from '../features';
 
 type Props = {
   settlements?: InfluencerSettlementsConfig;
@@ -28,7 +29,9 @@ export default function InfluencerSettlementsCard({
           paid: 'Pagado',
           process: 'Procesar abonos pendientes',
           processing: 'Procesando…',
-          noWallet: 'Configura tu wallet en la app para recibir abonos.',
+          noWallet: FEATURE_CRYPTO
+            ? 'Configura tu wallet en la app para recibir abonos.'
+            : 'Configura tu método de cobro para recibir abonos.',
           disabled: 'Disponible cuando tu identidad esté verificada.',
           token: 'Token',
           none: 'Sin abonos registrados aún.',
@@ -39,7 +42,9 @@ export default function InfluencerSettlementsCard({
           paid: 'Paid',
           process: 'Process pending payouts',
           processing: 'Processing…',
-          noWallet: 'Set up your wallet in the app to receive payouts.',
+          noWallet: FEATURE_CRYPTO
+            ? 'Set up your wallet in the app to receive payouts.'
+            : 'Set up your payout method to receive payouts.',
           disabled: 'Available once your identity is verified.',
           token: 'Token',
           none: 'No payouts recorded yet.',
@@ -123,7 +128,7 @@ export default function InfluencerSettlementsCard({
             </Box>
           </HStack>
 
-          {settlements?.tokenSymbol ? (
+          {FEATURE_CRYPTO && settlements?.tokenSymbol ? (
             <Text fontSize="$2xs" color="$textLight500">
               {strings.token}: {settlements.tokenSymbol}
               {settlements.transferMethod ? ` · ${settlements.transferMethod}` : ''}

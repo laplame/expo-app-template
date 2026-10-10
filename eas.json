@@ -7,6 +7,9 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_USE_RN_FETCH": "1"
+      },
       "android": { "buildType": "apk" }
     },
     "preview": {
@@ -15,7 +18,8 @@
         "EXPO_PUBLIC_API_URL": "https://www.damecodigo.com/api",
         "EXPO_PUBLIC_SITE_URL": "https://www.damecodigo.com",
         "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_AUTH_DEV_MODE": "false"
+        "EXPO_PUBLIC_AUTH_DEV_MODE": "false",
+        "EXPO_PUBLIC_USE_RN_FETCH": "1"
       },
       "android": {
         "buildType": "apk",
@@ -27,7 +31,8 @@
         "EXPO_PUBLIC_API_URL": "https://www.damecodigo.com/api",
         "EXPO_PUBLIC_SITE_URL": "https://www.damecodigo.com",
         "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_AUTH_DEV_MODE": "false"
+        "EXPO_PUBLIC_AUTH_DEV_MODE": "false",
+        "EXPO_PUBLIC_USE_RN_FETCH": "1"
       },
       "android": {
         "buildType": "apk",
@@ -36,6 +41,9 @@
     },
     "production-apk": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_USE_RN_FETCH": "1"
+      },
       "android": {
         "buildType": "apk",
         "gradleCommand": ":app:assembleRelease"

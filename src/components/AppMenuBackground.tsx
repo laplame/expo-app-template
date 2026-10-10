@@ -1,5 +1,6 @@
 import React from 'react';
 import { ImageBackground, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { resolveAppBackgroundSource } from '../constants/appBackground';
 import { useSettings } from '../context/SettingsContext';
 
 type Props = {
@@ -22,7 +23,7 @@ export default function AppMenuBackground({
 
   return (
     <ImageBackground
-      source={{ uri: appBackgroundUri }}
+      source={resolveAppBackgroundSource(appBackgroundUri)}
       style={[styles.bg, style]}
       resizeMode="cover"
     >

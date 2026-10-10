@@ -396,6 +396,161 @@ export interface InfluencerCouponActivityCounts {
  * límite máximo (500) para que el conteo no quede recortado por el default (60).
  * GET /api/influencers/:id/coupons-activity
  */
+export interface CouponActivityLocation {
+  lat: number;
+  lng: number;
+  accuracyM: number | null;
+}
+
+export interface CouponActivityRow {
+  couponId: string;
+  referralCode: string | null;
+  promotionId: string | null;
+  promoShopId: string | null;
+  discountPercentage: number | null;
+  redeemedAt: string | null;
+  redeemLocation: CouponActivityLocation | null;
+}
+
+export interface InfluencerCouponsActivity {
+  counts: InfluencerCouponActivityCounts;
+  redeemed: CouponActivityRow[];
+}
+
+function readActivityLocation(raw: unknown): CouponActivityLocation | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const row = raw as Record<string, unknown>;
+  const lat = Number(row.lat);
+  const lng = Number(row.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const accuracy = Number(row.accuracyM);
+  return {
+    lat,
+    lng,
+    accuracyM: Number.isFinite(accuracy) ? accuracy : null,
+  };
+}
+
+function readActivityRow(raw: unknown): CouponActivityRow | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const row = raw as Record<string, unknown>;
+  const couponId = typeof row.couponId === 'string' ? row.couponId : '';
+  if (!couponId) return null;
+  const discount = Number(row.discountPercentage);
+  return {
+    couponId,
+    referralCode: typeof row.referralCode === 'string' ? row.referralCode : null,
+    promotionId: typeof row.promotionId === 'string' ? row.promotionId : null,
+    promoShopId: typeof row.promoShopId === 'string' ? row.promoShopId : null,
+    discountPercentage: Number.isFinite(discount) ? discount : null,
+    redeemedAt: typeof row.redeemedAt === 'string' ? row.redeemedAt : null,
+    redeemLocation: readActivityLocation(row.redeemLocation),
+  };
+}
+
+/** Promociones que este perfil ya puede usar (abiertas o solicitud aprobada). */
+export async function getInfluencerAvailablePromotionIds(
+  influencerId: string
+): Promise<{ ok: boolean; promotionIds?: string[]; error?: string }> {
+  try {
+    const res = await fetch(`${INFLUENCERS_API}/${encodeURIComponent(influencerId)}/available-products`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || (json as { success?: boolean }).success !== true) {
+      const fallback = (json as { message?: string }).message ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    const rows = Array.isArray((json as { data?: unknown }).data) ? (json as { data: unknown[] }).data : [];
+    const promotionIds = rows
+      .map((row) => {
+        if (!row || typeof row !== 'object') return '';
+        const id = (row as { promotionId?: unknown }).promotionId;
+        return typeof id === 'string' ? id : '';
+      })
+      .filter(Boolean);
+    return { ok: true, promotionIds };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
+  }
+}
+
+/** GET /api/influencers/:id — perfil público. */
+export async function getInfluencerById(
+  influencerId: string
+): Promise<{ ok: boolean; influencer?: InfluencerDoc; error?: string }> {
+  return fetchInfluencerDoc(`${INFLUENCERS_API}/${encodeURIComponent(influencerId)}`);
+}
+
+/** GET /api/influencers/by-slug/:slug — resuelve el enlace /influencer/:slug. */
+export async function getInfluencerBySlug(
+  slug: string
+): Promise<{ ok: boolean; influencer?: InfluencerDoc; error?: string }> {
+  return fetchInfluencerDoc(`${INFLUENCERS_API}/by-slug/${encodeURIComponent(slug)}`);
+}
+
+async function fetchInfluencerDoc(
+  url: string
+): Promise<{ ok: boolean; influencer?: InfluencerDoc; error?: string }> {
+  try {
+    const res = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
+    const json = await res.json().catch(() => ({}));
+    const data = (json as { data?: InfluencerDoc; success?: boolean; message?: string }).data;
+    if (!res.ok || (json as { success?: boolean }).success !== true || !data) {
+      const fallback = (json as { message?: string }).message ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    return { ok: true, influencer: normalizeInfluencerDoc(data) };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
+  }
+}
+
+/**
+ * Actividad pública de cupones del influencer (conteos + redimidos).
+ * GET /api/influencers/:id/coupons-activity
+ */
+export async function getInfluencerCouponsActivity(
+  influencerId: string
+): Promise<{ ok: boolean; data?: InfluencerCouponsActivity; error?: string }> {
+  try {
+    const res = await fetch(`${INFLUENCERS_API}/${influencerId}/coupons-activity?limit=200`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || (json as { success?: boolean }).success !== true) {
+      const fallback = (json as { message?: string }).message ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    const body = json as {
+      counts?: Partial<InfluencerCouponActivityCounts>;
+      redeemed?: unknown[];
+    };
+    const counts = body.counts ?? {};
+    const redeemed = Array.isArray(body.redeemed)
+      ? body.redeemed.map(readActivityRow).filter((row): row is CouponActivityRow => row != null)
+      : [];
+    return {
+      ok: true,
+      data: {
+        counts: {
+          open: Number(counts.open) || 0,
+          redeemed: Number(counts.redeemed) || 0,
+          expiredUnused: Number(counts.expiredUnused) || 0,
+        },
+        redeemed,
+      },
+    };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
+  }
+}
+
 export async function getInfluencerCouponsActivityCounts(
   influencerId: string
 ): Promise<{ ok: boolean; data?: InfluencerCouponActivityCounts; error?: string }> {

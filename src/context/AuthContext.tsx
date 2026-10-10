@@ -67,6 +67,7 @@ type AuthContextValue = {
     lastName?: string;
     phone?: string;
     email?: string;
+    dateOfBirth?: string;
   }) => Promise<{ ok: boolean; error?: string; code?: string }>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
@@ -206,7 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const registerFromKyc = useCallback(
-    async (params: { firstName: string; lastName?: string; phone?: string; email?: string }) => {
+    async (params: { firstName: string; lastName?: string; phone?: string; email?: string; dateOfBirth?: string }) => {
       if (status === 'authenticated') return { ok: false, error: 'Ya hay sesión activa' };
       const res = await authRegisterFromKyc(params);
       if (!res.ok || !res.token) {
@@ -242,6 +243,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         firstName: firstName || fullName,
         lastName: rest.join(' ') || undefined,
         phone: form.phone?.trim() || undefined,
+        dateOfBirth: form.dateOfBirth?.trim() || undefined,
       });
     })();
   }, [status, registerFromKyc]);

@@ -1,6 +1,7 @@
 import React from 'react';
 import { MetaMaskProvider } from '@metamask/sdk-react-native';
 import { MetaMaskUnavailableProvider } from '../context/MetaMaskUnavailableContext';
+import { FEATURE_CRYPTO } from '../features';
 
 const metamaskDappMetadata = {
   name: 'Link4Deal',
@@ -39,7 +40,8 @@ export default class MetaMaskErrorBoundary extends React.Component<
   }
 
   render() {
-    if (this.state.hasError) {
+    // Build de Play: nunca monta el SDK de MetaMask (sin wallet ni funciones cripto).
+    if (!FEATURE_CRYPTO || this.state.hasError) {
       return (
         <MetaMaskUnavailableProvider value={true}>
           {this.props.children}

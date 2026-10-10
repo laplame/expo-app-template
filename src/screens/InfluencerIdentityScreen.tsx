@@ -30,7 +30,6 @@ import {
   getInfluencerOwnerPortalUrl,
   getInfluencerProfileUrl,
   openInfluencerProfile,
-  openInfluencerSetup,
 } from '../utils/influencerProfileUrl';
 
 const POLL_MS = 30_000;
@@ -273,21 +272,13 @@ export default function InfluencerIdentityScreen({
         ) : notLinked ? (
           <Box bg="$white" borderRadius="$xl" p="$4" borderWidth={1} borderColor="$borderLight200">
             <Text fontSize="$sm" color="$textLight700" lineHeight="$md">
-              {strings.notLinkedHint}
+              {language === 'es'
+                ? 'Pega el enlace de tu perfil en Influencers y votar para usar este perfil en la app.'
+                : 'Paste your profile link in Influencers & Vote to use this profile in the app.'}
             </Text>
-            <VStack space="sm" mt="$4">
-              <Button size="md" bg={brand} onPress={() => void openInfluencerSetup(language)}>
-                <ButtonText>{strings.registerWeb}</ButtonText>
-              </Button>
-              <Button
-                size="md"
-                variant="outline"
-                borderColor={brand}
-                onPress={() => navigation.navigate('Monetization')}
-              >
-                <ButtonText color={brand}>{strings.goRegisterApp}</ButtonText>
-              </Button>
-            </VStack>
+            <Button size="md" mt="$4" bg={brand} onPress={() => navigation.navigate('InfluencersList')}>
+              <ButtonText>{language === 'es' ? 'Influencers y votar' : 'Influencers & Vote'}</ButtonText>
+            </Button>
           </Box>
         ) : (
           <>

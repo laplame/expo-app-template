@@ -1,5 +1,11 @@
 import React from 'react';
-import { DrawerActions, NavigationContainer } from '@react-navigation/native';
+import * as Linking from 'expo-linking';
+import {
+  DrawerActions,
+  NavigationContainer,
+  type LinkingOptions,
+  type NavigatorScreenParams,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import { Pressable, Text } from '@gluestack-ui/themed';
@@ -11,12 +17,16 @@ import NYCScreen from '../screens/NYCScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import PromotionsMapScreen from '../screens/PromotionsMapScreen';
 import UploadPromotionsScreenGate from '../screens/UploadPromotionsScreenGate';
+import CryptoMarketingUploadScreen from '../screens/CryptoMarketingUploadScreen';
+import ChallengesUploadScreen from '../screens/ChallengesUploadScreen';
 import QuickRegisterScreen from '../screens/QuickRegisterScreen';
 import DefiDealScreen from '../screens/DefiDealScreen';
 import MallOrderScreen from '../screens/MallOrderScreen';
 import MonetizationScreen from '../screens/MonetizationScreen';
 import InfluencerSearchScreen from '../screens/InfluencerSearchScreen';
 import InfluencersListScreen from '../screens/InfluencersListScreen';
+import LiveRedemptionsScreen from '../screens/LiveRedemptionsScreen';
+import InfluencerMarketplaceScreen from '../screens/InfluencerMarketplaceScreen';
 import NetworkP2PScreen from '../screens/NetworkP2PScreen';
 import EmailDexScreen from '../screens/EmailDexScreen';
 import LoginScreen from '../screens/LoginScreen';
@@ -24,7 +34,10 @@ import UserDashboardScreen from '../screens/UserDashboardScreen';
 import InfluencerDashboardScreen from '../screens/InfluencerDashboardScreen';
 import BusinessDashboardScreen from '../screens/BusinessDashboardScreen';
 import SuperuserDashboardScreen from '../screens/SuperuserDashboardScreen';
+import InfluencerMyProfileScreen from '../screens/InfluencerMyProfileScreen';
+import RouteScreen from '../screens/RouteScreen';
 import CustomDrawerContent from '../components/CustomDrawerContent';
+import CryptoScreenGate from '../components/CryptoScreenGate';
 import type { InfluencerPlatform } from '../services/influencersApi';
 
 export type RootStackParamList = {
@@ -35,6 +48,8 @@ export type RootStackParamList = {
   Settings: undefined;
   PromotionsMap: { focusPromotionId?: string } | undefined;
   UploadPromotions: undefined;
+  CryptoMarketingUpload: undefined;
+  ChallengesUpload: undefined;
   QuickRegister: undefined;
   DefiDeal: undefined;
   MallOrder: undefined;
@@ -45,6 +60,8 @@ export type RootStackParamList = {
     imageUri?: string;
   };
   InfluencersList: undefined;
+  LiveRedemptions: undefined;
+  InfluencerMarketplace: undefined;
   NetworkP2P: undefined;
   EmailDex: undefined;
   Login: undefined;
@@ -52,10 +69,42 @@ export type RootStackParamList = {
   InfluencerDashboard: undefined;
   BusinessDashboard: undefined;
   SuperuserDashboard: undefined;
+  InfluencerMyProfile: undefined;
+  /** Experience Seeker. ref = código de atribución del influencer (?ref= en el link compartido). */
+  Route: { slug: string; ref?: string };
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Drawer = createDrawerNavigator();
+
+/** El Drawer real solo tiene una pantalla ("MainStack") que envuelve todo el Stack. */
+type RootDrawerParamList = {
+  MainStack: NavigatorScreenParams<RootStackParamList>;
+};
+
+function GatedWalletScreen() {
+  return (
+    <CryptoScreenGate>
+      <WalletScreen />
+    </CryptoScreenGate>
+  );
+}
+
+function GatedCryptoMarketingUploadScreen() {
+  return (
+    <CryptoScreenGate>
+      <CryptoMarketingUploadScreen />
+    </CryptoScreenGate>
+  );
+}
+
+function GatedDefiDealScreen() {
+  return (
+    <CryptoScreenGate>
+      <DefiDealScreen />
+    </CryptoScreenGate>
+  );
+}
 
 function StackNavigator() {
   const { language } = useSettings();
@@ -63,6 +112,11 @@ function StackNavigator() {
   return (
     <Stack.Navigator
       initialRouteName="Home"
+      screenListeners={({ navigation }) => ({
+        focus: () => {
+          navigation.getParent()?.dispatch(DrawerActions.closeDrawer());
+        },
+      })}
       screenOptions={({ navigation }) => ({
         headerStyle: {
           backgroundColor: theme.brand,
@@ -90,10 +144,10 @@ function StackNavigator() {
         component={HomeScreen}
         options={{ headerShown: false }}
       />
-      <Stack.Screen 
-        name="Wallet" 
-        component={WalletScreen}
-        options={{ title: 'Wallet' }}
+      <Stack.Screen
+        name="Wallet"
+        component={GatedWalletScreen}
+        options={{ title: language === 'es' ? 'Tus puntos' : 'Your points' }}
       />
       <Stack.Screen 
         name="NYC" 
@@ -115,14 +169,28 @@ function StackNavigator() {
         component={UploadPromotionsScreenGate}
         options={{ title: 'Upload promotion' }}
       />
+      <Stack.Screen
+        name="CryptoMarketingUpload"
+        component={GatedCryptoMarketingUploadScreen}
+        options={{
+          title: 'CryptoMarketing',
+        }}
+      />
+      <Stack.Screen
+        name="ChallengesUpload"
+        component={ChallengesUploadScreen}
+        options={{
+          title: language === 'es' ? 'Retos y rutas' : 'Challenges and routes',
+        }}
+      />
       <Stack.Screen 
         name="QuickRegister" 
         component={QuickRegisterScreen}
         options={{ title: 'Sign up' }}
       />
-      <Stack.Screen 
-        name="DefiDeal" 
-        component={DefiDealScreen}
+      <Stack.Screen
+        name="DefiDeal"
+        component={GatedDefiDealScreen}
         options={{ title: 'Defi.Deal' }}
       />
       <Stack.Screen 
@@ -148,6 +216,27 @@ function StackNavigator() {
         name="InfluencersList" 
         component={InfluencersListScreen}
         options={{ title: language === 'es' ? 'Influencers' : 'Influencers' }}
+      />
+      <Stack.Screen
+        name="InfluencerMyProfile"
+        component={InfluencerMyProfileScreen}
+        options={{
+          title: language === 'es' ? 'Mi perfil' : 'My profile',
+        }}
+      />
+      <Stack.Screen
+        name="LiveRedemptions"
+        component={LiveRedemptionsScreen}
+        options={{
+          title: language === 'es' ? 'Redenciones en vivo' : 'Live redemptions',
+        }}
+      />
+      <Stack.Screen
+        name="InfluencerMarketplace"
+        component={InfluencerMarketplaceScreen}
+        options={{
+          title: language === 'es' ? 'Promociones para aplicar' : 'Promotions to apply',
+        }}
       />
       <Stack.Screen
         name="NetworkP2P"
@@ -200,13 +289,40 @@ function StackNavigator() {
           title: language === 'es' ? 'Panel superusuario' : 'Superuser panel',
         }}
       />
+      <Stack.Screen
+        name="Route"
+        component={RouteScreen}
+        options={{
+          title: language === 'es' ? 'Ruta' : 'Route',
+        }}
+      />
     </Stack.Navigator>
   );
 }
 
+/**
+ * Deep linking: damecodigo://ruta/:slug (y https://www.damecodigo.com/ruta/:slug via
+ * App Links/Universal Links). El query ?ref= viaja tal cual a RouteScreen como
+ * route.params.ref — es el código de atribución del influencer para esa ruta.
+ * Solo se mapea explícitamente Route; el resto de pantallas no participa de deep
+ * linking todavía.
+ */
+const linking: LinkingOptions<RootDrawerParamList> = {
+  prefixes: [Linking.createURL('/'), 'https://www.damecodigo.com', 'https://damecodigo.com'],
+  config: {
+    screens: {
+      MainStack: {
+        screens: {
+          Route: 'ruta/:slug',
+        },
+      },
+    },
+  },
+};
+
 export default function AppNavigator() {
   return (
-    <NavigationContainer>
+    <NavigationContainer linking={linking}>
       <Drawer.Navigator
         drawerContent={(props) => <CustomDrawerContent {...props} />}
         screenOptions={{

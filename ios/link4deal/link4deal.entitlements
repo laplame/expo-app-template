@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-  <dict/>
+  <dict>
+    <!-- Universal links para Experience Seeker: https://www.damecodigo.com/ruta/:slug.
+         Requiere /.well-known/apple-app-site-association publicado en ese dominio
+         (fuera del repo de la app) con el Team ID + bundle id de esta app. -->
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+      <string>applinks:www.damecodigo.com</string>
+      <string>applinks:damecodigo.com</string>
+    </array>
+  </dict>
 </plist>

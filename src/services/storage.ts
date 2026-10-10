@@ -17,6 +17,16 @@ const KEYS = {
   AUTH_REFRESH_TOKEN: '@link4deal/auth_refresh_token',
   DESPENSA_CART: '@link4deal/despensa_cart',
   INFLUENCER_VOTES: '@link4deal/influencer_votes',
+  /** Perfil público pegado en Influencers y votar. Activa el modo influencer en esta misma app. */
+  LINKED_INFLUENCER_PROFILE: '@link4deal/linked_influencer_profile',
+  /** Id de Mongo del perfil vinculado. Copia aparte para recuperarlo si el perfil completo falla. */
+  LINKED_INFLUENCER_ID: '@link4deal/linked_influencer_id',
+  /** Alertas locales cuando se redime un cupón del perfil vinculado. */
+  REDEMPTION_ALERTS: '@link4deal/redemption_alerts',
+  /** Ids de promociones activas ya vistas, para avisar solo las nuevas. */
+  SEEN_PROMOTION_IDS: '@link4deal/seen_promotion_ids',
+  /** Solicitudes enviadas con un clic, por influencerId. */
+  APPLIED_PROMOTION_IDS: '@link4deal/applied_promotion_ids',
   /** Contadores locales de “quiero su promoción” por influencer (complementa API). */
   INFLUENCER_VOTE_TALLIES: '@link4deal/influencer_vote_tallies',
   /** Caché del perfil influencer vinculado (GET /me) para el panel en app. */
@@ -36,6 +46,8 @@ const KEYS = {
   KYB_VERIFIED: '@link4deal/kyb_verified',
   /** Saldo LUXAE nominal confirmado por servidor (canjes de cupón); cache para mostrar sin red. */
   REMOTE_LUXAE_BALANCE_CACHE: '@link4deal/remote_luxae_balance_cache',
+  /** Parte del saldo remoto ya retirada en este dispositivo (el servidor no descuenta retiros). */
+  POINTS_WITHDRAWAL_OFFSET: '@link4deal/points_withdrawal_offset',
   /** QR de cupón ya emitido por servidor, cacheado por promotionId para mostrarlo sin red. */
   DISCOUNT_QR_CACHE: '@link4deal/discount_qr_cache',
   /** QR de identificación ("Tu identificación") ya emitido por servidor, para mostrarlo sin red. */
@@ -455,6 +467,178 @@ export interface InfluencerVoteTallies {
   [influencerId: string]: number;
 }
 
+export type LinkedInfluencerProfile = {
+  url: string;
+  slug: string;
+  influencerId: string;
+  displayName: string;
+};
+
+function isLinkedInfluencerProfile(value: unknown): value is LinkedInfluencerProfile {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.url === 'string' &&
+    typeof row.slug === 'string' &&
+    typeof row.influencerId === 'string' &&
+    /^[a-f0-9]{24}$/i.test(row.influencerId) &&
+    typeof row.displayName === 'string'
+  );
+}
+
+function isInfluencerObjectId(value: string): boolean {
+  return /^[a-f0-9]{24}$/i.test(value);
+}
+
+export async function getPersistedInfluencerId(): Promise<string | null> {
+  try {
+    const id = (await AsyncStorage.getItem(KEYS.LINKED_INFLUENCER_ID))?.trim() ?? '';
+    return isInfluencerObjectId(id) ? id.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getLinkedInfluencerProfile(): Promise<LinkedInfluencerProfile | null> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.LINKED_INFLUENCER_PROFILE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isLinkedInfluencerProfile(parsed)) return null;
+    return { ...parsed, influencerId: parsed.influencerId.toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lee el vínculo guardado. Si el perfil completo no está, recupera solo el id
+ * para que la app pueda volver a sincronizarse con el servidor.
+ */
+export async function loadPersistedInfluencerLink(): Promise<LinkedInfluencerProfile | null> {
+  const profile = await getLinkedInfluencerProfile();
+  const id = await getPersistedInfluencerId();
+  if (profile && (!id || profile.influencerId === id)) return profile;
+  if (profile) return profile;
+  if (!id) return null;
+  return {
+    influencerId: id,
+    url: '',
+    slug: '',
+    displayName: '',
+  };
+}
+
+export async function setLinkedInfluencerProfile(profile: LinkedInfluencerProfile): Promise<void> {
+  const influencerId = profile.influencerId.trim().toLowerCase();
+  const next: LinkedInfluencerProfile = { ...profile, influencerId };
+  await AsyncStorage.multiSet([
+    [KEYS.LINKED_INFLUENCER_PROFILE, JSON.stringify(next)],
+    [KEYS.LINKED_INFLUENCER_ID, influencerId],
+  ]);
+}
+
+export async function clearLinkedInfluencerProfile(): Promise<void> {
+  try {
+    await AsyncStorage.multiRemove([KEYS.LINKED_INFLUENCER_PROFILE, KEYS.LINKED_INFLUENCER_ID]);
+  } catch {
+    // ignore
+  }
+}
+
+type RedemptionAlertStore = {
+  enabled: boolean;
+  byInfluencer: Record<string, { seeded: boolean; keys: string[] }>;
+};
+
+const EMPTY_ALERT_STORE: RedemptionAlertStore = { enabled: false, byInfluencer: {} };
+
+async function readRedemptionAlertStore(): Promise<RedemptionAlertStore> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.REDEMPTION_ALERTS);
+    if (!raw) return { ...EMPTY_ALERT_STORE, byInfluencer: {} };
+    const parsed = JSON.parse(raw) as Partial<RedemptionAlertStore>;
+    return {
+      enabled: parsed.enabled === true,
+      byInfluencer: parsed.byInfluencer && typeof parsed.byInfluencer === 'object' ? parsed.byInfluencer : {},
+    };
+  } catch {
+    return { ...EMPTY_ALERT_STORE, byInfluencer: {} };
+  }
+}
+
+export async function getRedemptionAlertsEnabled(): Promise<boolean> {
+  const store = await readRedemptionAlertStore();
+  return store.enabled;
+}
+
+export async function setRedemptionAlertsEnabled(enabled: boolean): Promise<void> {
+  const store = await readRedemptionAlertStore();
+  store.enabled = enabled;
+  await AsyncStorage.setItem(KEYS.REDEMPTION_ALERTS, JSON.stringify(store));
+}
+
+export async function getSeenRedemptionKeys(
+  influencerId: string
+): Promise<{ seeded: boolean; keys: string[] }> {
+  const store = await readRedemptionAlertStore();
+  const row = store.byInfluencer[influencerId];
+  if (!row || !Array.isArray(row.keys)) return { seeded: false, keys: [] };
+  return { seeded: row.seeded === true, keys: row.keys.filter((key) => typeof key === 'string') };
+}
+
+export async function setSeenRedemptionKeys(
+  influencerId: string,
+  keys: string[],
+  seeded: boolean
+): Promise<void> {
+  const store = await readRedemptionAlertStore();
+  store.byInfluencer[influencerId] = { seeded, keys: keys.slice(-400) };
+  await AsyncStorage.setItem(KEYS.REDEMPTION_ALERTS, JSON.stringify(store));
+}
+
+export async function getSeenPromotionIds(): Promise<{ seeded: boolean; ids: string[] }> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.SEEN_PROMOTION_IDS);
+    if (!raw) return { seeded: false, ids: [] };
+    const parsed = JSON.parse(raw) as { seeded?: boolean; ids?: unknown };
+    const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((id) => typeof id === 'string') : [];
+    return { seeded: parsed.seeded === true, ids };
+  } catch {
+    return { seeded: false, ids: [] };
+  }
+}
+
+export async function setSeenPromotionIds(ids: string[], seeded: boolean): Promise<void> {
+  await AsyncStorage.setItem(
+    KEYS.SEEN_PROMOTION_IDS,
+    JSON.stringify({ seeded, ids: ids.slice(-400) })
+  );
+}
+
+export async function getAppliedPromotionIds(influencerId: string): Promise<string[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.APPLIED_PROMOTION_IDS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const row = parsed[influencerId];
+    return Array.isArray(row) ? row.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function addAppliedPromotionId(influencerId: string, promotionId: string): Promise<void> {
+  const raw = await AsyncStorage.getItem(KEYS.APPLIED_PROMOTION_IDS);
+  const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+  const current = Array.isArray(parsed[influencerId])
+    ? (parsed[influencerId] as unknown[]).filter((id) => typeof id === 'string')
+    : [];
+  if (!current.includes(promotionId)) current.push(promotionId);
+  parsed[influencerId] = current.slice(-400);
+  await AsyncStorage.setItem(KEYS.APPLIED_PROMOTION_IDS, JSON.stringify(parsed));
+}
+
 /** IDs de influencers por los que el usuario votó (quiero promoción de este influencer). */
 export async function getInfluencerVotes(): Promise<string[]> {
   try {
@@ -777,6 +961,25 @@ export async function getRemoteLuxaeBalanceCache(): Promise<number> {
 export async function setRemoteLuxaeBalanceCache(amount: number): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.REMOTE_LUXAE_BALANCE_CACHE, String(Math.max(0, amount)));
+  } catch {
+    // ignore
+  }
+}
+
+export async function getPointsWithdrawalOffset(): Promise<number> {
+  try {
+    const v = await AsyncStorage.getItem(KEYS.POINTS_WITHDRAWAL_OFFSET);
+    if (v == null) return 0;
+    const n = parseFloat(v);
+    return Number.isNaN(n) ? 0 : Math.max(0, n);
+  } catch {
+    return 0;
+  }
+}
+
+export async function setPointsWithdrawalOffset(amount: number): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.POINTS_WITHDRAWAL_OFFSET, String(Math.max(0, amount)));
   } catch {
     // ignore
   }

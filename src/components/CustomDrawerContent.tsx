@@ -9,32 +9,39 @@ import { appVersion, appBuild, appTimestamp } from '../version';
 import AppMenuBackground from './AppMenuBackground';
 import { getAppTheme } from '../theme/appThemes';
 import { getRoleLabel } from '../types/authRoles';
+import { useInfluencerLink } from '../context/InfluencerLinkContext';
+import RedemptionNotificationNav from './RedemptionNotificationNav';
 
 export default function CustomDrawerContent(props: DrawerContentComponentProps) {
   const { language, appTheme } = useSettings();
   const { hasPermission, status, effectiveRole, user } = useAuth();
+  const { influencerMode, linked } = useInfluencerLink();
   const themeDef = getAppTheme(appTheme);
   const appName = language === 'es' ? 'damecodigo' : 'link4deal';
   const menuTitle = language === 'es' ? 'Menú' : 'Menu';
+  const flavorTitle = influencerMode
+    ? language === 'es'
+      ? 'Influencers · también cupones'
+      : 'Influencers · coupons too'
+    : language === 'es'
+      ? 'Cupones'
+      : 'Coupons';
 
   const drawerItems = useMemo(
     () =>
       filterDrawerItems(DRAWER_NAV_ITEMS, {
         hasPermission,
         isAuthenticated: status === 'authenticated',
+        influencerMode,
       }),
-    [hasPermission, status]
+    [hasPermission, status, influencerMode]
   );
 
   const handleNavigation = (screen: keyof RootStackParamList, params?: unknown) => {
-    props.navigation.closeDrawer();
-    // Diferido un frame: si navigate() dispara en el mismo tick que closeDrawer(), la
-    // animación de cierre del drawer (gesture-handler/reanimated) puede quedar interrumpida
-    // por el re-render de la pantalla destino — más notorio en pantallas pesadas como
-    // NetworkP2P (Social Layer) — dejando el drawer visualmente atorado abierto encima del
-    // contenido ya navegado. Mismo patrón de causa que el fix en SocialLayerDrawer.tsx.
+    const nav = props.navigation;
+    nav.closeDrawer();
     requestAnimationFrame(() => {
-      (props.navigation as { navigate: (a: string, b?: object) => void }).navigate('MainStack', {
+      (nav as { navigate: (a: string, b?: object) => void }).navigate('MainStack', {
         screen,
         params,
       });
@@ -56,14 +63,20 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
 
   return (
     <Box flex={1}>
+      <RedemptionNotificationNav />
       <Box bg={themeDef.brand} pt="$12" pb="$4" px="$4">
         <VStack space="xs">
           <Text fontSize="$3xl" fontWeight="$bold" color="$white">
             {appName.toUpperCase()}
           </Text>
           <Text fontSize="$sm" color="$white" opacity={0.9}>
-            {menuTitle}
+            {flavorTitle} · {menuTitle}
           </Text>
+          {linked ? (
+            <Text fontSize="$2xs" color="$white" opacity={0.85} numberOfLines={1}>
+              {linked.displayName || linked.influencerId}
+            </Text>
+          ) : null}
           <Text fontSize="$2xs" color="$white" opacity={0.75} mt="$1">
             {sessionLabel}
           </Text>

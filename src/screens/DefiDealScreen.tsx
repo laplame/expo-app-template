@@ -15,8 +15,8 @@ export default function DefiDealScreen() {
       title: 'Defi.Deal',
       subtitle: language === 'es' ? 'Glosario de términos' : 'Glossary',
       subtitleLong: language === 'es'
-        ? 'Definiciones de conceptos Link4Deal, cripto, DeFi y Nostr (npub, relays, NIP, zaps); incluye advertencias de billetera (LUXAE / LXD) y seguridad.'
-        : 'Link4Deal, crypto, DeFi and Nostr terms (npub, relays, NIPs, zaps); includes wallet notices (LUXAE / LXD) and security.',
+        ? 'Definiciones de conceptos Link4Deal, cripto, DeFi y Nostr (npub, relays, NIP, zaps), con avisos de puntos y seguridad.'
+        : 'Link4Deal, crypto, DeFi and Nostr terms (npub, relays, NIPs, zaps), with points and security notices.',
       category: language === 'es' ? 'Categoría' : 'Category',
     }),
     [language]

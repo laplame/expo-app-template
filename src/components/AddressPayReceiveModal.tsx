@@ -40,13 +40,13 @@ function modalTranslations(language: 'en' | 'es') {
   if (language === 'es') {
     return {
       title: 'Tu identificación',
-      subtitle: 'ID de usuario y dispositivo. La dirección por defecto en Billetera se usa en este QR.',
+      subtitle: 'ID de usuario y dispositivo. La dirección guardada se usa en este QR.',
       qrPay: 'Pagar',
       qrReceive: 'Cobrar',
       qrIntentHint: 'Pagar: muestra tu QR. Cobrar: escanea el QR del pagador con la cámara.',
       qrNoWalletHint:
-        'Sin dirección en Billetera: puedes cobrar escaneando abajo. Añade una dirección para que tu QR de pago incluya tu cuenta.',
-      goToWallet: 'Ir a Billetera',
+        'Sin dirección guardada: puedes cobrar escaneando abajo. Añade una dirección para que tu QR de pago incluya tu cuenta.',
+      goToWallet: 'Ir a Tus puntos',
       close: 'Cerrar',
       payAmountLabel: `Importe a pagar (${TOKEN_SYMBOL})`,
       payMaxHint: `Límite máximo por pago: %s ${TOKEN_SYMBOL} (cámbialo en Configuración).`,
@@ -60,8 +60,7 @@ function modalTranslations(language: 'en' | 'es') {
       cameraDenied: 'No hay permiso de cámara. Actívalo en Configuración del sistema.',
       addressMaskedHint:
         'Completa verificación KYC o KYB para ver la dirección completa. El QR sigue siendo válido.',
-      largeAmountUsdLxeWalletHint:
-        'Para montos mayores a 20 USD (USDLXE), usa la pantalla Billetera.',
+      largeAmountUsdLxeWalletHint: 'Para montos mayores a 20 USD, abre Tus puntos.',
       qrGenerating: 'Generando tu QR…',
       accountIdLabel: 'ID de cuenta',
       deviceIdLabel: 'ID de dispositivo (sin cuenta)',
@@ -70,13 +69,13 @@ function modalTranslations(language: 'en' | 'es') {
   }
   return {
     title: 'Your identification',
-    subtitle: 'User and device ID. Your default Wallet address is used in this QR.',
+    subtitle: 'User and device ID. The saved address is used in this QR.',
     qrPay: 'Pay',
     qrReceive: 'Receive',
     qrIntentHint: 'Pay: show your QR. Receive: scan the payer’s QR with the camera.',
     qrNoWalletHint:
-      'No Wallet address yet: you can still receive by scanning below. Add an address so your pay QR includes your account.',
-    goToWallet: 'Go to Wallet',
+      'No saved address yet: you can still receive by scanning below. Add an address so your pay QR includes your account.',
+    goToWallet: 'Go to Your points',
     close: 'Close',
     payAmountLabel: `Amount to pay (${TOKEN_SYMBOL})`,
     payMaxHint: `Max per payment: %s ${TOKEN_SYMBOL} (change it in Settings).`,
@@ -90,8 +89,7 @@ function modalTranslations(language: 'en' | 'es') {
     cameraDenied: 'Camera permission denied. Enable it in system Settings.',
     addressMaskedHint:
       'Complete KYC or KYB to see your full address. The QR code still encodes the correct address.',
-    largeAmountUsdLxeWalletHint:
-      'For amounts over 20 USD (USDLXE), use the Wallet screen.',
+    largeAmountUsdLxeWalletHint: 'For amounts over 20 USD, open Your points.',
     qrGenerating: 'Generating your QR…',
     accountIdLabel: 'Account ID',
     deviceIdLabel: 'Device ID (no account)',
@@ -109,6 +107,9 @@ export interface AddressPayReceiveModalProps {
   /** Al abrir el modal: `pay` = Pagar (QR), `receive` = Cobrar (cámara). */
   initialIntent?: 'pay' | 'receive';
 }
+
+/** Margen de refresco del QR de identidad frente a su vigencia real (ID_QR_TTL_SECONDS = 1h en el backend). */
+const ID_QR_REFRESH_MS = 45 * 60 * 1000;
 
 export default function AddressPayReceiveModal({
   visible,
@@ -201,6 +202,13 @@ export default function AddressPayReceiveModal({
   // lector genérico): se le pide al backend un token cifrado (AES-256-GCM + HMAC, prefijo
   // `LINK4DEAL-ID`) que solo link4deal puede descifrar. Con sesión iniciada, el userId es la
   // cuenta real (el servidor lo deriva del token de acceso, no de lo que mande el cliente).
+  //
+  // El token vence a la hora (ID_QR_TTL_SECONDS en el backend). Si el cliente deja esta pantalla
+  // abierta más tiempo que eso — típico en caja, esperando a que el cajero escanee —, sin
+  // refresco el QR en pantalla queda vencido en silencio y el escaneo falla con "QR expirado"
+  // aunque la pantalla siga mostrando el código con total normalidad. Por eso se re-emite solo
+  // de fondo bastante antes de vencer, sin tocar el QR que ya está en pantalla hasta tener uno
+  // nuevo (para no parpadear el código a medio escaneo).
   useEffect(() => {
     if (!visible || !deviceId) {
       setUserQRValue('');
@@ -218,9 +226,6 @@ export default function AddressPayReceiveModal({
       return;
     }
     let cancelled = false;
-    setQrLoading(true);
-    setQrError(null);
-    setIsShowingCachedOfflineIdQr(false);
 
     /** Sin red o error del backend: si hay un QR real (firmado por servidor) cacheado, vigente
      *  y de la misma identidad actual (cuenta o invitado), se muestra en vez del error. */
@@ -234,30 +239,45 @@ export default function AddressPayReceiveModal({
       return true;
     };
 
-    createIdentityQr({ deviceId, walletAddress: resolvedAddress })
-      .then(async (res) => {
-        if (cancelled) return;
-        if (res.ok && res.qrValue) {
-          setUserQRValue(res.qrValue);
-          if (ownerId) {
-            void setCachedIdentityQr({
-              qrValue: res.qrValue,
-              expiresAtMs: Date.now() + (res.ttlSeconds ?? 3600) * 1000,
-              ownerId,
-              kind: identityKind,
-            });
+    const fetchQr = (isBackgroundRefresh: boolean) => {
+      if (!isBackgroundRefresh) {
+        setQrLoading(true);
+        setQrError(null);
+        setIsShowingCachedOfflineIdQr(false);
+      }
+      createIdentityQr({ deviceId, walletAddress: resolvedAddress })
+        .then(async (res) => {
+          if (cancelled) return;
+          if (res.ok && res.qrValue) {
+            setUserQRValue(res.qrValue);
+            setIsShowingCachedOfflineIdQr(false);
+            if (ownerId) {
+              void setCachedIdentityQr({
+                qrValue: res.qrValue,
+                expiresAtMs: Date.now() + (res.ttlSeconds ?? 3600) * 1000,
+                ownerId,
+                kind: identityKind,
+              });
+            }
+            return;
           }
-          return;
-        }
-        if (await tryShowCachedIdQr()) return;
-        setUserQRValue('');
-        setQrError(res.message ?? 'No se pudo generar el QR');
-      })
-      .finally(() => {
-        if (!cancelled) setQrLoading(false);
-      });
+          // Refresco de fondo fallido: se deja el QR ya mostrado tal cual (puede seguir
+          // vigente unos minutos más) en vez de interrumpir con un error.
+          if (isBackgroundRefresh) return;
+          if (await tryShowCachedIdQr()) return;
+          setUserQRValue('');
+          setQrError(res.message ?? 'No se pudo generar el QR');
+        })
+        .finally(() => {
+          if (!cancelled && !isBackgroundRefresh) setQrLoading(false);
+        });
+    };
+
+    fetchQr(false);
+    const intervalId = setInterval(() => fetchQr(true), ID_QR_REFRESH_MS);
     return () => {
       cancelled = true;
+      clearInterval(intervalId);
     };
   }, [visible, userQrIntent, resolvedAddress, deviceId, payBlockedByLimit, payNeedsAmount, ownerId, identityKind]);
 
