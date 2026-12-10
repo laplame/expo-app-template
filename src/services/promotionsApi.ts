@@ -12,7 +12,7 @@ function getApiBase(): string {
   return withWww.endsWith('/api') ? withWww : `${withWww}/api`;
 }
 
-const API_BASE = getApiBase();
+export const API_BASE = getApiBase();
 const SITE_BASE = API_BASE.replace(/\/api$/, '');
 const PROMOTIONS_API = `${API_BASE}/promotions`;
 const ANALYZE_IMAGE_API = `${API_BASE}/promotions/analyze-image`;
@@ -78,6 +78,8 @@ export interface GetPromotionsParams {
   page?: number;
   status?: string;
   category?: string;
+  /** Deals reportados por este usuario (historial propio, ej. panel de deal hunter). */
+  submittedByUserId?: string;
 }
 
 export interface GetPromotionsResult {
@@ -203,6 +205,11 @@ export interface PromotionPayload {
   /** Atribución opcional del modelo (`source` / `medium`). */
   source?: string;
   medium?: string;
+  /**
+   * Shop ID real de BizneAI (24 hex). Si viene en una promoción in_situ, el backend la deja en
+   * draft hasta que el negocio la apruebe desde Crypto Marketing en su app (ver utils/promotionKind.js).
+   */
+  shopId?: string;
 }
 
 export interface PromotionImage {
@@ -320,6 +327,7 @@ function promotionPayloadToJson(data: PromotionPayload): Record<string, unknown>
   if (data.submittedByUserId) body.submittedByUserId = data.submittedByUserId;
   if (data.source) body.source = data.source;
   if (data.medium) body.medium = data.medium;
+  if (data.shopId) body.shopId = data.shopId;
   return body;
 }
 
@@ -373,6 +381,7 @@ function buildPromotionFormData(data: PromotionPayload, images?: PromotionImage[
   if (data.submittedByUserId) formData.append('submittedByUserId', data.submittedByUserId);
   if (data.source) formData.append('source', data.source);
   if (data.medium) formData.append('medium', data.medium);
+  if (data.shopId) formData.append('shopId', data.shopId);
   if (images?.length) {
     images.forEach((img, i) => {
       formData.append('images', {
@@ -545,6 +554,7 @@ export async function getPromotions(params: GetPromotionsParams = {}): Promise<G
     if (params.page != null) q.set('page', String(params.page));
     if (params.status) q.set('status', params.status);
     if (params.category) q.set('category', params.category);
+    if (params.submittedByUserId) q.set('submittedByUserId', params.submittedByUserId);
     const query = q.toString();
     const url = query ? `${PROMOTIONS_API}?${query}` : PROMOTIONS_API;
     const res = await fetch(url, {

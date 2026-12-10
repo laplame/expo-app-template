@@ -34,6 +34,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { useWalletBalance, USD_TO_MXN } from '../context/WalletBalanceContext';
 import { FEATURE_CRYPTO } from '../features';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
@@ -112,6 +113,7 @@ export default function UploadPromotionsScreen() {
   const { language, currency, userName } = useSettings();
   const { brand, brandBg, brandBorder } = useBrandTheme();
   const { addLuxaeBalance } = useWalletBalance();
+  const { user } = useAuth();
   const [basicRegistrationOk, setBasicRegistrationOk] = useState<boolean | null>(null);
   const isRegistered = !!(userName?.trim()) || basicRegistrationOk === true;
   const [loading, setLoading] = useState(false);
@@ -647,6 +649,7 @@ export default function UploadPromotionsScreen() {
         isRedirectMode
           ? (currentForm.redirectToUrl ?? '').trim() || undefined
           : undefined,
+      submittedByUserId: user?.id ? String(user.id) : undefined,
       ...sinDealFields,
     };
   };

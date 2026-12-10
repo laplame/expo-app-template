@@ -1,15 +1,17 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Platform } from 'react-native';
+import { Platform, Linking } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import {
   Box,
   Text,
   ScrollView,
   VStack,
+  HStack,
   Button,
   ButtonText,
   Input,
   InputField,
+  Pressable,
 } from '@gluestack-ui/themed';
 import { StatusBar } from 'expo-status-bar';
 import FormComponent, { FormField } from '../components/FormComponent';
@@ -64,6 +66,8 @@ export default function NYCScreen() {
   const [whatsappVerifiedPhone, setWhatsappVerifiedPhone] = useState<string | null>(null);
   const [whatsappLoading, setWhatsappLoading] = useState(false);
   const [whatsappError, setWhatsappError] = useState<string | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [consentError, setConsentError] = useState(false);
 
   useEffect(() => {
     getKycForm().then((data) => setSavedForm(data));
@@ -108,6 +112,15 @@ export default function NYCScreen() {
         ? 'Verificación biométrica fallida o cancelada.'
         : 'Biometric verification failed or was cancelled.',
     tryAgain: language === 'es' ? 'Reintentar' : 'Try again',
+    consentText:
+      language === 'es'
+        ? 'Acepto que se recopilen y verifiquen mis datos de identidad y biométricos (huella o rostro) para completar el KYC, según la '
+        : 'I agree that my identity and biometric data (fingerprint or face) will be collected and verified to complete KYC, per the ',
+    consentLink: language === 'es' ? 'Política de Privacidad' : 'Privacy Policy',
+    consentRequired:
+      language === 'es'
+        ? 'Debes aceptar el aviso de privacidad para continuar con el KYC.'
+        : 'You must accept the privacy notice to continue with KYC.',
     whatsappTitle: language === 'es' ? 'Verificación de WhatsApp' : 'WhatsApp verification',
     whatsappPending:
       language === 'es'
@@ -284,6 +297,10 @@ export default function NYCScreen() {
   };
 
   const handleSubmitWithBiometric = async (data: Record<string, string>) => {
+    if (!consentChecked) {
+      setConsentError(true);
+      return;
+    }
     const phone = data.phone?.trim();
     if (!phone) return;
     if (WHATSAPP_KYC_REQUIRED && whatsappVerifiedPhone !== phone) {
@@ -421,6 +438,54 @@ export default function NYCScreen() {
               )}
             </Box>
           </VStack>
+
+          {/* Consentimiento explícito — requerido antes de enviar el formulario y disparar biometría */}
+          <Box width="100%">
+            <Pressable
+              onPress={() => {
+                setConsentChecked((v) => !v);
+                setConsentError(false);
+              }}
+            >
+              <HStack space="sm" alignItems="flex-start">
+                <Box
+                  width={22}
+                  height={22}
+                  borderRadius="$sm"
+                  borderWidth={2}
+                  borderColor={consentError ? '$error600' : brand}
+                  bg={consentChecked ? brand : '$white'}
+                  alignItems="center"
+                  justifyContent="center"
+                  mt="$0.5"
+                >
+                  {consentChecked && (
+                    <Text color="$white" fontSize="$sm" fontWeight="$bold">
+                      ✓
+                    </Text>
+                  )}
+                </Box>
+                <Text flex={1} fontSize="$sm" color="$textLight700" lineHeight={20}>
+                  {t.consentText}
+                  <Text
+                    fontSize="$sm"
+                    color={brand}
+                    fontWeight="$semibold"
+                    textDecorationLine="underline"
+                    onPress={() => Linking.openURL('https://www.damecodigo.com/privacidad')}
+                  >
+                    {t.consentLink}
+                  </Text>
+                  .
+                </Text>
+              </HStack>
+            </Pressable>
+            {consentError && (
+              <Text fontSize="$xs" color="$error600" mt="$1">
+                {t.consentRequired}
+              </Text>
+            )}
+          </Box>
 
           {/* KYC Form - Formulario */}
           <Box width="100%" bg="$backgroundLight50" borderRadius="$lg" p="$4" mt="$2">

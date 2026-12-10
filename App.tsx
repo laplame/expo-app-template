@@ -1,9 +1,9 @@
 import 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
-import { Image, NativeModules, StyleSheet } from 'react-native';
+import { Image, NativeModules, StyleSheet, Text, View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { resolveAppBackgroundSource } from './src/constants/appBackground';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GluestackUIProvider } from '@gluestack-ui/themed';
 import { config } from '@gluestack-ui/config';
 import { SettingsProvider, useSettings } from './src/context/SettingsContext';
@@ -22,11 +22,12 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 // Tiempo mínimo que se muestra el splash para que se vea el diseño nuevo,
 // aunque settingsLoaded resuelva casi de inmediato.
-const MIN_SPLASH_MS = 2000;
+const MIN_SPLASH_MS = 4000;
 
 function AppGate() {
   const { settingsLoaded } = useSettings();
   const [minDelayElapsed, setMinDelayElapsed] = useState(false);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     const timer = setTimeout(() => setMinDelayElapsed(true), MIN_SPLASH_MS);
@@ -44,11 +45,16 @@ function AppGate() {
 
   if (!ready) {
     return (
-      <Image
-        source={resolveAppBackgroundSource(null)}
-        style={styles.startup}
-        resizeMode="cover"
-      />
+      <View style={styles.startup}>
+        <Image
+          source={resolveAppBackgroundSource(null)}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
+        <Text style={[styles.tagline, { paddingBottom: insets.bottom + 28 }]}>
+          Todos tus cupones, experiencias y promociones te dan cashback
+        </Text>
+      </View>
     );
   }
   return <AppNavigator />;
@@ -82,4 +88,15 @@ export default function App() {
 
 const styles = StyleSheet.create({
   startup: { flex: 1, width: '100%', height: '100%' },
+  tagline: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    textAlign: 'center',
+    paddingHorizontal: 32,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#2b2b3d',
+  },
 });

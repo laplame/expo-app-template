@@ -12,10 +12,13 @@ const KEYS = {
   LUXAE_BALANCE: '@link4deal/luxae_balance',
   WELCOME_BONUS_GRANTED: '@link4deal/welcome_bonus_granted',
   THREE_FIELDS_BONUS_GRANTED: '@link4deal/three_fields_bonus_granted',
+  /** Una sola vez, al vincular el perfil con la URL de influencer. */
+  INFLUENCER_LINK_BONUS_GRANTED: '@link4deal/influencer_link_bonus_granted',
   USER_ID: '@link4deal/user_id',
   AUTH_ACCESS_TOKEN: '@link4deal/auth_access_token',
   AUTH_REFRESH_TOKEN: '@link4deal/auth_refresh_token',
   DESPENSA_CART: '@link4deal/despensa_cart',
+  UTILES_CART: '@link4deal/utiles_cart',
   INFLUENCER_VOTES: '@link4deal/influencer_votes',
   /** Perfil público pegado en Influencers y votar. Activa el modo influencer en esta misma app. */
   LINKED_INFLUENCER_PROFILE: '@link4deal/linked_influencer_profile',
@@ -33,6 +36,8 @@ const KEYS = {
   INFLUENCER_SESSION_CACHE: '@link4deal/influencer_session_cache',
   /** Historial local de cupones QR emitidos por campaña (panel influencer). */
   INFLUENCER_QR_ISSUE_HISTORY: '@link4deal/influencer_qr_issue_history',
+  /** Cupones con plazo (issueMode 'timed') que el cliente final pidió — pantalla "Mis cupones". */
+  CUSTOMER_COUPONS: '@link4deal/customer_coupons',
   WALLET_DISCLOSURES_ACK: '@link4deal/wallet_disclosures_ack',
   PAYMENT_LIMIT_LUXAE: '@link4deal/payment_limit_luxae',
   /** Historial local LUXAE (ingresos, pagos, redenciones, fidelidad). */
@@ -388,6 +393,47 @@ export async function setDespensaCart(cart: DespensaCart): Promise<void> {
   }
 }
 
+/** Carrito de Útiles Online (Tiendas → Papelería y Herramientas). Un solo catálogo externo, no
+ * depende de un storeId como despensa — por eso guarda nombre/precio/imagen junto a la cantidad
+ * (snapshot al agregar) en vez de solo el id, así el carrito se puede pintar sin re-pedir la API. */
+export interface UtilesCartItem {
+  quantity: number;
+  title: string;
+  price?: number;
+  image?: string;
+}
+
+export interface UtilesCart {
+  items: Record<string, UtilesCartItem>; // productId -> item
+}
+
+export async function getUtilesCart(): Promise<UtilesCart> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.UTILES_CART);
+    if (!raw) return { items: {} };
+    const parsed = JSON.parse(raw) as UtilesCart;
+    return parsed && typeof parsed.items === 'object' ? parsed : { items: {} };
+  } catch {
+    return { items: {} };
+  }
+}
+
+export async function setUtilesCart(cart: UtilesCart): Promise<void> {
+  try {
+    const hasItems = Object.values(cart.items).some((it) => it.quantity > 0);
+    if (!hasItems) await AsyncStorage.removeItem(KEYS.UTILES_CART);
+    else await AsyncStorage.setItem(KEYS.UTILES_CART, JSON.stringify(cart));
+  } catch {
+    // ignore
+  }
+}
+
+/** Total de piezas en el carrito de Útiles Online — usado para el banner "ya estamos procesando tu pedido" en Home. */
+export async function getUtilesCartCount(): Promise<number> {
+  const cart = await getUtilesCart();
+  return Object.values(cart.items).reduce((sum, it) => sum + it.quantity, 0);
+}
+
 export async function getQuickProfile(): Promise<QuickProfile | null> {
   try {
     const raw = await AsyncStorage.getItem(KEYS.USER_QUICK_PROFILE);
@@ -472,6 +518,11 @@ export type LinkedInfluencerProfile = {
   slug: string;
   influencerId: string;
   displayName: string;
+  /** Código corto opaco (ej. "HESMRAUW") — lo que debe viajar en el QR de referido/deals,
+   * nunca la URL pública: un lector genérico no debe poder abrir nada solo con escanearlo. */
+  profileShortCode?: string;
+  /** Puntos de contribución (+10 por cada promoción publicada). Se refresca al sincronizar con el servidor. */
+  points?: number;
 };
 
 function isLinkedInfluencerProfile(value: unknown): value is LinkedInfluencerProfile {
@@ -831,6 +882,73 @@ export async function appendInfluencerQrIssue(
   }
 }
 
+/**
+ * Cupón con plazo (issueMode 'timed') pedido por el cliente final — "Mis cupones".
+ * Activo/vencido se calcula comparando `expiresAt` con la hora actual, nunca se persiste un
+ * `status` aparte: así no hay forma de que se desincronice con la realidad.
+ */
+export interface CustomerCouponRecord {
+  id: string;
+  shortCode: string;
+  promotionId: string;
+  title: string;
+  brand?: string;
+  qrValue: string;
+  issuedAt: number;
+  /** ISO — igual al que regresó el backend al emitir. */
+  expiresAt: string;
+}
+
+const CUSTOMER_COUPONS_MAX = 50;
+
+export async function getCustomerCoupons(): Promise<CustomerCouponRecord[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.CUSTOMER_COUPONS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const rows = parsed.filter((row): row is CustomerCouponRecord => {
+      if (!row || typeof row !== 'object') return false;
+      const r = row as CustomerCouponRecord;
+      return (
+        typeof r.id === 'string' &&
+        typeof r.shortCode === 'string' &&
+        typeof r.promotionId === 'string' &&
+        typeof r.title === 'string' &&
+        typeof r.qrValue === 'string' &&
+        typeof r.issuedAt === 'number' &&
+        typeof r.expiresAt === 'string'
+      );
+    });
+    rows.sort((a, b) => b.issuedAt - a.issuedAt);
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCustomerCoupon(
+  entry: Omit<CustomerCouponRecord, 'id' | 'issuedAt'> & { id?: string; issuedAt?: number }
+): Promise<void> {
+  try {
+    const prev = await getCustomerCoupons();
+    const row: CustomerCouponRecord = {
+      id: entry.id ?? `coupon_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+      shortCode: entry.shortCode.trim().replace(/^#/, ''),
+      promotionId: entry.promotionId,
+      title: entry.title,
+      brand: entry.brand?.trim() || undefined,
+      qrValue: entry.qrValue,
+      issuedAt: entry.issuedAt ?? Date.now(),
+      expiresAt: entry.expiresAt,
+    };
+    const next = [row, ...prev.filter((p) => p.id !== row.id)].slice(0, CUSTOMER_COUPONS_MAX);
+    await AsyncStorage.setItem(KEYS.CUSTOMER_COUPONS, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
 export function resolveInfluencerDisplayVoteCount(
   influencerId: string,
   tallies: InfluencerVoteTallies,
@@ -1023,6 +1141,28 @@ export async function setThreeFieldsBonusGranted(granted: boolean): Promise<void
       await AsyncStorage.setItem(KEYS.THREE_FIELDS_BONUS_GRANTED, 'true');
     } else {
       await AsyncStorage.removeItem(KEYS.THREE_FIELDS_BONUS_GRANTED);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/** Si ya se otorgaron los puntos por vincular el perfil con la URL de influencer. */
+export async function getInfluencerLinkBonusGranted(): Promise<boolean> {
+  try {
+    const v = await AsyncStorage.getItem(KEYS.INFLUENCER_LINK_BONUS_GRANTED);
+    return v === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export async function setInfluencerLinkBonusGranted(granted: boolean): Promise<void> {
+  try {
+    if (granted) {
+      await AsyncStorage.setItem(KEYS.INFLUENCER_LINK_BONUS_GRANTED, 'true');
+    } else {
+      await AsyncStorage.removeItem(KEYS.INFLUENCER_LINK_BONUS_GRANTED);
     }
   } catch {
     // ignore

@@ -20,5 +20,15 @@ allprojects {
   }
 }
 
+// Override los defaults del SDK de Expo (compileSdk/targetSdk, ver fallback 35/35 en
+// ExpoRootProjectPlugin.kt) — Play Console exige targetSdkVersion >= 36 para nuevas versiones.
+// Mismo fix aplicado en app/BizneAI/android/build.gradle. `ExpoRootProjectPlugin.kt` usa
+// `extra.setIfNotExist(...)`, así que si ya está puesto aquí, respeta este valor en vez del suyo.
+ext {
+  compileSdkVersion = 36
+  targetSdkVersion = 36
+  buildToolsVersion = "36.0.0"
+}
+
 apply plugin: "expo-root-project"
 apply plugin: "com.facebook.react.rootproject"

@@ -202,6 +202,39 @@ export async function authRegisterFromKyc(body: AuthRegisterFromKycBody): Promis
   }
 }
 
+/**
+ * Intercambia un ID token de Firebase (Google o email/password, mismo proyecto que
+ * sites/link4deal) por la sesión propia — POST /api/auth/firebase. firstName/lastName/
+ * primaryRole solo se usan si el backend necesita CREAR un usuario nuevo.
+ */
+export async function authLoginWithFirebase(
+  idToken: string,
+  extra?: { firstName?: string; lastName?: string; primaryRole?: string }
+): Promise<AuthTokensResponse> {
+  try {
+    const res = await fetch(`${AUTH_API}/firebase`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ idToken, ...extra }),
+    });
+    const json = await parseJson(res);
+    const { token, refreshToken, user } = extractTokens(json);
+    const message =
+      (typeof json.message === 'string' ? json.message : undefined) ??
+      (typeof json.error === 'string' ? json.error : undefined);
+    if (!res.ok) {
+      return { ok: false, error: formatHttpApiError(res.status, message ?? `HTTP ${res.status}`) };
+    }
+    if (!token) {
+      return { ok: false, error: message ?? 'El servidor no devolvió token' };
+    }
+    return { ok: true, token, refreshToken, user };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: msg || 'Network error' };
+  }
+}
+
 export async function authRefresh(refreshToken: string): Promise<AuthTokensResponse> {
   try {
     const res = await fetch(`${AUTH_API}/refresh`, {

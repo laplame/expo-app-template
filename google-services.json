@@ -1,0 +1,43 @@
+{
+  "project_info": {
+    "project_number": "619995549787",
+    "project_id": "link4deal-eadc7",
+    "storage_bucket": "link4deal-eadc7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:619995549787:android:851846074217947fda2f7e",
+        "android_client_info": {
+          "package_name": "com.damecodigo.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "619995549787-ptln3mqjctijpur73nv2h4alclu4vbnm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.damecodigo.app",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA7DeSAowi3kkrzLEfiHC3YYUuOOMYZeQY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "619995549787-v32mnfetar5mo1t7e98spbva5o8c4ope.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -5,8 +5,6 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" tools:replace="android:maxSdkVersion"/>
-  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
   <uses-permission android:name="android.permission.USE_FINGERPRINT"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
@@ -18,6 +16,12 @@
       <data android:scheme="https"/>
     </intent>
   </queries>
+  <!-- android:screenOrientation="portrait" en MainActivity hace que el manifest merger de Gradle
+       agregue implícitamente <uses-feature android:name="android.hardware.screen.portrait"
+       android:required="true"/>, lo que bloquea la instalación en tablets/Chromebooks/Android XR
+       que no declaran ese sensor. Se declara aquí explícito con required="false" para no perder
+       disponibilidad — el bloqueo a portrait sigue aplicando en runtime vía screenOrientation. -->
+  <uses-feature android:name="android.hardware.screen.portrait" android:required="false"/>
   <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false" android:fullBackupContent="@xml/secure_store_backup_rules" android:dataExtractionRules="@xml/secure_store_data_extraction_rules">
     <meta-data android:name="com.google.android.geo.API_KEY" android:value="AIzaSyAA-Zb23OSnFtFGNud-LeI-UzJrGypeFvc"/>
     <meta-data android:name="expo.modules.updates.ENABLED" android:value="false"/>
@@ -36,14 +40,16 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="damecodigo"/>
       </intent-filter>
-      <!-- App Links verificados: https://www.damecodigo.com/ruta/:slug. autoVerify requiere
-           .well-known/assetlinks.json publicado en ese dominio (fuera del repo de la app). -->
+      <!-- App Links verificados: https://www.damecodigo.com/ruta/:slug y el mismo path en
+           link4deal.com. autoVerify exige /.well-known/assetlinks.json en cada host. -->
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="https" android:host="www.damecodigo.com"/>
         <data android:scheme="https" android:host="damecodigo.com"/>
+        <data android:scheme="https" android:host="www.link4deal.com"/>
+        <data android:scheme="https" android:host="link4deal.com"/>
       </intent-filter>
     </activity>
   </application>

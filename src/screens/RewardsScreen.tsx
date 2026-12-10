@@ -21,10 +21,17 @@ import {
   LUXAE_PRICE_USD,
   MIN_WITHDRAW_POINTS,
 } from '../context/WalletBalanceContext';
-import { getWalletLedger } from '../services/storage';
+import { getWalletLedger, hasBasicRegistration } from '../services/storage';
 import type { WalletLedgerEntry } from '../services/storage';
+import { useInfluencerLink } from '../context/InfluencerLinkContext';
 import { getWalletScreenStrings } from '../i18n/uiStrings';
 import { useBrandTheme } from '../theme/useBrandTheme';
+
+/**
+ * Pantalla de puntos del menú Recompensas. Vive en su propio archivo para que el build
+ * de Play no la sustituya: metro.config.js reemplaza WalletScreen.tsx por un stub vacío
+ * (ahí sigue el gate de cripto). Esta pantalla no importa wallet, ethers ni MetaMask.
+ */
 
 function formatPoints(amount: number): string {
   return new Intl.NumberFormat('es-MX', {
@@ -63,11 +70,19 @@ function ledgerKindBadgeColor(kind: WalletLedgerEntry['kind']): string {
   }
 }
 
-export default function WalletScreen() {
+export default function RewardsScreen() {
   const { language, currency } = useSettings();
   const { brand } = useBrandTheme();
-  const { luxaeBalance, luxaeHydrated, refreshLuxaeBalance, refreshRemoteLuxaeBalance, withdrawPoints } =
-    useWalletBalance();
+  const { linked } = useInfluencerLink();
+  const {
+    luxaeBalance,
+    luxaeHydrated,
+    refreshLuxaeBalance,
+    refreshRemoteLuxaeBalance,
+    withdrawPoints,
+    grantThreeFieldsBonus,
+    grantInfluencerLinkBonus,
+  } = useWalletBalance();
 
   const [amountInput, setAmountInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -79,10 +94,28 @@ export default function WalletScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      refreshLuxaeBalance().catch(() => {});
-      refreshRemoteLuxaeBalance().catch(() => {});
-      loadLedger();
-    }, [loadLedger, refreshLuxaeBalance, refreshRemoteLuxaeBalance])
+      let cancelled = false;
+      (async () => {
+        // El KYC básico y la URL de influencer ya están en el teléfono. Si el crédito
+        // no se escribió (la vinculación no lo hacía), se registra una sola vez aquí.
+        if (await hasBasicRegistration()) await grantThreeFieldsBonus();
+        if (linked) await grantInfluencerLinkBonus();
+        if (cancelled) return;
+        await refreshLuxaeBalance().catch(() => {});
+        await refreshRemoteLuxaeBalance({ syncOnPlay: true }).catch(() => {});
+        if (!cancelled) await loadLedger();
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [
+      linked,
+      loadLedger,
+      refreshLuxaeBalance,
+      refreshRemoteLuxaeBalance,
+      grantThreeFieldsBonus,
+      grantInfluencerLinkBonus,
+    ])
   );
 
   const t = useMemo(() => getWalletScreenStrings(language, currency), [language, currency]);

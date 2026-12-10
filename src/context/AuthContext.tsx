@@ -9,12 +9,19 @@ import React, {
 import { AppState } from 'react-native';
 import {
   authLogin,
+  authLoginWithFirebase,
   authLogout,
   authMe,
   authRefresh,
   authRegisterFromKyc,
   type AuthUser,
 } from '../services/authApi';
+import {
+  firebaseIdTokenFromGoogle,
+  isFirebaseAuthConfigured,
+  signInWithEmailIdToken,
+  signUpWithEmailIdToken,
+} from '../lib/firebase';
 import {
   clearAuthTokens,
   getAuthAccessToken,
@@ -52,6 +59,12 @@ type AuthContextValue = {
   error: string | null;
   hasPermission: (permission: AuthPermission) => boolean;
   login: (login: string, password: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    effectiveRole?: AppEffectiveRole;
+  }>;
+  /** Intercambia un idToken de Google (expo-auth-session) por la sesión del backend, vía Firebase. */
+  loginWithGoogleIdToken: (googleIdToken: string) => Promise<{
     ok: boolean;
     error?: string;
     effectiveRole?: AppEffectiveRole;
@@ -183,7 +196,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const res = await authLogin({ login: loginValue.trim(), password });
+      const trimmedLogin = loginValue.trim();
+      // Cuentas por email ya migradas a Firebase: ruta normal.
+      if (trimmedLogin.includes('@') && isFirebaseAuthConfigured()) {
+        try {
+          const idToken = await signInWithEmailIdToken(trimmedLogin, password);
+          const fbRes = await authLoginWithFirebase(idToken);
+          if (fbRes.ok && fbRes.token) {
+            await setAuthTokens(fbRes.token, fbRes.refreshToken ?? null);
+            const meUser = fbRes.user ?? (await authMe(fbRes.token)).user;
+            if (meUser) {
+              await applySession(fbRes.token, meUser, false);
+              void pullAndMergeIdentityOnLogin();
+              return { ok: true, effectiveRole: resolveEffectiveRole(meUser) };
+            }
+          }
+        } catch {
+          // No existe en Firebase (cuenta anterior a la migración) o sin conexión:
+          // se intenta con el login clásico (bcrypt) sin interrumpir al usuario.
+        }
+      }
+
+      const res = await authLogin({ login: trimmedLogin, password });
       if (!res.ok || !res.token) {
         const msg = res.error ?? 'Error de inicio de sesión';
         setError(msg);
@@ -201,7 +235,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Fusiona wallets locales con las del backend (unión por dirección) — best-effort,
       // nunca bloquea el login. Ver src/services/identitySync.ts.
       void pullAndMergeIdentityOnLogin();
+
+      // Migración perezosa: con la contraseña en claro se crea la cuenta de Firebase
+      // equivalente en segundo plano, para que la próxima vez entre por ahí (queda
+      // enlazada por email en el backend, ver POST /api/auth/firebase).
+      if (trimmedLogin.includes('@') && isFirebaseAuthConfigured()) {
+        signUpWithEmailIdToken(trimmedLogin, password)
+          .then((idToken) => authLoginWithFirebase(idToken))
+          .catch(() => {});
+      }
+
       return { ok: true, effectiveRole: resolveEffectiveRole(meUser) };
+    },
+    [applySession]
+  );
+
+  const loginWithGoogleIdToken = useCallback(
+    async (googleIdToken: string) => {
+      setError(null);
+      try {
+        const idToken = await firebaseIdTokenFromGoogle(googleIdToken);
+        const res = await authLoginWithFirebase(idToken);
+        if (!res.ok || !res.token) {
+          const msg = res.error ?? 'Error de inicio de sesión con Google';
+          setError(msg);
+          return { ok: false, error: msg };
+        }
+        await setAuthTokens(res.token, res.refreshToken ?? null);
+        const meUser = res.user ?? (await authMe(res.token)).user;
+        if (!meUser) {
+          await clearAuthTokens();
+          const msg = 'No se pudo obtener el perfil del usuario';
+          setError(msg);
+          return { ok: false, error: msg };
+        }
+        await applySession(res.token, meUser, false);
+        void pullAndMergeIdentityOnLogin();
+        return { ok: true, effectiveRole: resolveEffectiveRole(meUser) };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error de inicio de sesión con Google';
+        setError(msg);
+        return { ok: false, error: msg };
+      }
     },
     [applySession]
   );
@@ -269,6 +344,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       error,
       hasPermission,
       login,
+      loginWithGoogleIdToken,
       registerFromKyc,
       logout,
       refreshSession,
@@ -283,6 +359,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       error,
       hasPermission,
       login,
+      loginWithGoogleIdToken,
       registerFromKyc,
       logout,
       refreshSession,

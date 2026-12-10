@@ -12,11 +12,12 @@ import { Pressable, Text } from '@gluestack-ui/themed';
 import { useSettings } from '../context/SettingsContext';
 import { useAppTheme } from '../theme/useAppTheme';
 import HomeScreen from '../screens/HomeScreen';
-import WalletScreen from '../screens/WalletScreen';
+import RewardsScreen from '../screens/RewardsScreen';
 import NYCScreen from '../screens/NYCScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import PromotionsMapScreen from '../screens/PromotionsMapScreen';
 import UploadPromotionsScreenGate from '../screens/UploadPromotionsScreenGate';
+import DealHunterUploadScreenGate from '../screens/DealHunterUploadScreenGate';
 import CryptoMarketingUploadScreen from '../screens/CryptoMarketingUploadScreen';
 import ChallengesUploadScreen from '../screens/ChallengesUploadScreen';
 import QuickRegisterScreen from '../screens/QuickRegisterScreen';
@@ -33,9 +34,13 @@ import LoginScreen from '../screens/LoginScreen';
 import UserDashboardScreen from '../screens/UserDashboardScreen';
 import InfluencerDashboardScreen from '../screens/InfluencerDashboardScreen';
 import BusinessDashboardScreen from '../screens/BusinessDashboardScreen';
+import DealHunterDashboardScreen from '../screens/DealHunterDashboardScreen';
 import SuperuserDashboardScreen from '../screens/SuperuserDashboardScreen';
 import InfluencerMyProfileScreen from '../screens/InfluencerMyProfileScreen';
 import RouteScreen from '../screens/RouteScreen';
+import RedemptionSelfValidationScreen from '../screens/RedemptionSelfValidationScreen';
+import RequestPromoCodeScreen from '../screens/RequestPromoCodeScreen';
+import MyCouponsScreen from '../screens/MyCouponsScreen';
 import CustomDrawerContent from '../components/CustomDrawerContent';
 import CryptoScreenGate from '../components/CryptoScreenGate';
 import type { InfluencerPlatform } from '../services/influencersApi';
@@ -43,11 +48,17 @@ import type { InfluencerPlatform } from '../services/influencersApi';
 export type RootStackParamList = {
   /** scrollToPromotions: al abrir desde el menú “Cupones”, hace scroll al listado de promociones */
   Home: { scrollToPromotions?: boolean; redeemPromotionId?: string } | undefined;
-  Wallet: undefined;
+  /** Pantalla de puntos sin contenido cripto; visible en todos los builds (incl. Play). */
+  Rewards: undefined;
   NYC: undefined;
   Settings: undefined;
+  RequestPromoCode: undefined;
+  MyCoupons: undefined;
   PromotionsMap: { focusPromotionId?: string } | undefined;
+  /** Fallback sin tienda BizneAI: el cliente autovalida su canje (GPS por ahora). */
+  RedemptionSelfValidation: { qrValue: string; promotionTitle?: string | null };
   UploadPromotions: undefined;
+  DealHunterUpload: undefined;
   CryptoMarketingUpload: undefined;
   ChallengesUpload: undefined;
   QuickRegister: undefined;
@@ -68,6 +79,7 @@ export type RootStackParamList = {
   UserDashboard: undefined;
   InfluencerDashboard: undefined;
   BusinessDashboard: undefined;
+  DealHunterDashboard: undefined;
   SuperuserDashboard: undefined;
   InfluencerMyProfile: undefined;
   /** Experience Seeker. ref = código de atribución del influencer (?ref= en el link compartido). */
@@ -81,14 +93,6 @@ const Drawer = createDrawerNavigator();
 type RootDrawerParamList = {
   MainStack: NavigatorScreenParams<RootStackParamList>;
 };
-
-function GatedWalletScreen() {
-  return (
-    <CryptoScreenGate>
-      <WalletScreen />
-    </CryptoScreenGate>
-  );
-}
 
 function GatedCryptoMarketingUploadScreen() {
   return (
@@ -145,29 +149,51 @@ function StackNavigator() {
         options={{ headerShown: false }}
       />
       <Stack.Screen
-        name="Wallet"
-        component={GatedWalletScreen}
-        options={{ title: language === 'es' ? 'Tus puntos' : 'Your points' }}
+        name="Rewards"
+        component={RewardsScreen}
+        options={{ title: language === 'es' ? 'Recompensas' : 'Rewards' }}
       />
-      <Stack.Screen 
-        name="NYC" 
+      <Stack.Screen
+        name="NYC"
         component={NYCScreen}
         options={{ title: 'NYC' }}
+      />
+      <Stack.Screen
+        name="RequestPromoCode"
+        component={RequestPromoCodeScreen}
+        options={{ title: language === 'es' ? 'Pedir código de promo' : 'Get promo code' }}
+      />
+      <Stack.Screen
+        name="MyCoupons"
+        component={MyCouponsScreen}
+        options={{ title: language === 'es' ? 'Mis cupones' : 'My coupons' }}
       />
       <Stack.Screen 
         name="Settings" 
         component={SettingsScreen}
         options={{ title: 'Settings' }}
       />
-      <Stack.Screen 
-        name="PromotionsMap" 
+      <Stack.Screen
+        name="PromotionsMap"
         component={PromotionsMapScreen}
         options={{ title: 'Coupons & Promotions' }}
       />
-      <Stack.Screen 
-        name="UploadPromotions" 
+      <Stack.Screen
+        name="RedemptionSelfValidation"
+        component={RedemptionSelfValidationScreen}
+        options={{ title: language === 'es' ? 'Validar canje' : 'Validate redemption' }}
+      />
+      <Stack.Screen
+        name="UploadPromotions"
         component={UploadPromotionsScreenGate}
         options={{ title: 'Upload promotion' }}
+      />
+      <Stack.Screen
+        name="DealHunterUpload"
+        component={DealHunterUploadScreenGate}
+        options={{
+          title: language === 'es' ? 'Agregar tienda y cupón' : 'Add store & coupon',
+        }}
       />
       <Stack.Screen
         name="CryptoMarketingUpload"
@@ -283,6 +309,13 @@ function StackNavigator() {
         }}
       />
       <Stack.Screen
+        name="DealHunterDashboard"
+        component={DealHunterDashboardScreen}
+        options={{
+          title: language === 'es' ? 'Panel cazador de ofertas' : 'Deal hunter panel',
+        }}
+      />
+      <Stack.Screen
         name="SuperuserDashboard"
         component={SuperuserDashboardScreen}
         options={{
@@ -301,14 +334,20 @@ function StackNavigator() {
 }
 
 /**
- * Deep linking: damecodigo://ruta/:slug (y https://www.damecodigo.com/ruta/:slug via
- * App Links/Universal Links). El query ?ref= viaja tal cual a RouteScreen como
+ * Deep linking: damecodigo://ruta/:slug y https://{www.}damecodigo.com/ruta/:slug o
+ * https://{www.}link4deal.com/ruta/:slug via App Links/Universal Links. El query ?ref= viaja tal cual a RouteScreen como
  * route.params.ref — es el código de atribución del influencer para esa ruta.
  * Solo se mapea explícitamente Route; el resto de pantallas no participa de deep
  * linking todavía.
  */
 const linking: LinkingOptions<RootDrawerParamList> = {
-  prefixes: [Linking.createURL('/'), 'https://www.damecodigo.com', 'https://damecodigo.com'],
+  prefixes: [
+    Linking.createURL('/'),
+    'https://www.damecodigo.com',
+    'https://damecodigo.com',
+    'https://www.link4deal.com',
+    'https://link4deal.com',
+  ],
   config: {
     screens: {
       MainStack: {

@@ -18,12 +18,21 @@ const config = getDefaultConfig(__dirname);
 if (process.env.DAMECODIGO_DISTRIBUTION === 'play') {
   const stub = path.resolve(__dirname, 'src/components/CryptoDisabledStub.tsx');
   const metaMaskStub = path.resolve(__dirname, 'src/components/MetaMaskDisabledBoundary.tsx');
+  const coingeckoStub = path.resolve(__dirname, 'src/services/coingeckoDisabledStub.ts');
   const cryptoModules = new Map([
-    [path.resolve(__dirname, 'src/screens/WalletScreen.tsx'), stub],
+    // RewardsScreen.tsx (única pantalla de puntos, ruta "Recompensas") NO se stubbea aquí:
+    // tiene que renderizar en Play. Si se stubbea, el menú abre una pantalla en blanco (el
+    // stub devuelve null y solo queda el header). WalletScreen.tsx ya no existe (era un
+    // re-export de RewardsScreen bajo una ruta "Tus puntos" duplicada; se eliminó el archivo
+    // y la ruta).
     [path.resolve(__dirname, 'src/screens/DefiDealScreen.tsx'), stub],
     [path.resolve(__dirname, 'src/components/PaidContent402Panel.tsx'), stub],
     [path.resolve(__dirname, 'src/services/link4dealWallet.ts'), stub],
     [path.resolve(__dirname, 'src/components/MetaMaskErrorBoundary.tsx'), metaMaskStub],
+    // WalletBalanceContext.tsx se queda (lo usan los bonos de fidelidad en NYCScreen), pero su
+    // import de coingecko.ts (fetch a api.coingecko.com) se redirige a un stub sin red —
+    // encontrado presente en el bundle de Play el 2026-10-16, no estaba cubierto antes.
+    [path.resolve(__dirname, 'src/services/coingecko.ts'), coingeckoStub],
   ]);
 
   const previousResolveRequest = config.resolver.resolveRequest;

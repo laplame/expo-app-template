@@ -25,12 +25,16 @@ export type DrawerNavItem = {
 export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
   // 'dash-user' (Panel usuario → UserDashboard) se quitó del menú: solo eran 2 tarjetas
   // (saldo LUXAE, estado KYC) ya visibles en Home/NYC, y 4 botones a pantallas que ya están
-  // listadas por separado en este mismo drawer (Home, NYC, Wallet, InfluencersList). La
+  // listadas por separado en este mismo drawer (Home, NYC, Rewards, InfluencersList). La
   // pantalla y la ruta siguen en el código por si se quiere reusar más adelante.
   { id: '1', titleEn: 'Home', titleEs: 'Inicio', screen: 'Home', icon: '🏠', permission: 'home' },
   { id: '1b', titleEn: 'Coupons', titleEs: 'Cupones', screen: 'Home', params: { scrollToPromotions: true }, icon: '🎟️', permission: 'home' },
+  { id: '1c', titleEn: 'Get promo code', titleEs: 'Pedir código de promo', screen: 'RequestPromoCode', icon: '📸', permission: 'home' },
   { id: '2', titleEn: 'Mall & Order', titleEs: 'Tienda · Pedir', screen: 'MallOrder', icon: '🛒', permission: 'home' },
-  { id: '3', titleEn: 'Your points', titleEs: 'Tus puntos', screen: 'Wallet', icon: '🎁', permission: 'wallet', requiresCrypto: true },
+  // Antes había dos entradas ("Tus puntos" → Wallet y "Recompensas" → Rewards) que mostraban
+  // exactamente la misma información (mismo saldo, mismo historial). Se dejó solo esta, visible
+  // en todos los builds (sin el gate de cripto que tenía "Tus puntos").
+  { id: '3b', titleEn: 'Rewards', titleEs: 'Recompensas', screen: 'Rewards', icon: '🏆', permission: 'wallet' },
   { id: '4', titleEn: 'Defi.Deal', titleEs: 'Defi.Deal', screen: 'DefiDeal', icon: '📖', permission: 'home', audience: 'influencer', requiresCrypto: true },
   { id: '5', titleEn: 'Promotions geocaching', titleEs: 'Geocaching de promociones', screen: 'PromotionsMap', icon: '📍', permission: 'promotions_map' },
   {
@@ -99,6 +103,22 @@ export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
     icon: '🏪',
     permission: 'upload_promotions',
     audience: 'influencer',
+  },
+  {
+    id: '8dh',
+    titleEn: 'Deal hunter panel',
+    titleEs: 'Panel cazador de ofertas',
+    screen: 'DealHunterDashboard',
+    icon: '🧭',
+    permission: 'deal_hunter_dashboard',
+  },
+  {
+    id: '8dhup',
+    titleEn: 'Add store & coupon',
+    titleEs: 'Agregar tienda y cupón',
+    screen: 'DealHunterUpload',
+    icon: '🏷️',
+    permission: 'deal_hunter_dashboard',
   },
   {
     id: '8admin',

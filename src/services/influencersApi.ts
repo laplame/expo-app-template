@@ -88,6 +88,8 @@ export interface InfluencerDoc {
   redeemedCoupons?: number;
   activePromotions?: number;
   completedPromotions?: number;
+  /** Puntos de contribución (+10 por cada promoción publicada). */
+  points?: number;
   identityVerificationStatus?: 'pending' | 'approved' | 'rejected';
   crm?: {
     verification?: {
@@ -448,6 +450,43 @@ function readActivityRow(raw: unknown): CouponActivityRow | null {
   };
 }
 
+/** Una fila de /api/influencers/:id/promo-short-codes (código corto por promoción, para compartir). */
+export interface InfluencerPromoShortCodeRow {
+  code: string;
+  label?: string;
+  referralPrefix?: string;
+  expiresAt?: string | null;
+  promotion: { id: string; title: string; brand?: string; status?: string | null } | null;
+}
+
+/**
+ * Códigos cortos por campaña (ej. "69GXA5ZW") — mismos que la web pública del influencer lista
+ * con "Ver promo"/"Copiar". Cada uno es recuperable tal cual en "Pedir código de promo"
+ * (POST /api/discount-qr/codes/:code/issue hace la acción correcta según el tipo de promo).
+ */
+export async function getInfluencerPromoShortCodes(
+  influencerId: string
+): Promise<{ ok: boolean; codes?: InfluencerPromoShortCodeRow[]; error?: string }> {
+  try {
+    const res = await fetch(`${INFLUENCERS_API}/${encodeURIComponent(influencerId)}/promo-short-codes`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || (json as { success?: boolean }).success !== true) {
+      const fallback = (json as { message?: string }).message ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    const rows = Array.isArray((json as { data?: unknown }).data)
+      ? ((json as { data: InfluencerPromoShortCodeRow[] }).data)
+      : [];
+    return { ok: true, codes: rows };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Network error';
+    return { ok: false, error: msg };
+  }
+}
+
 /** Promociones que este perfil ya puede usar (abiertas o solicitud aprobada). */
 export async function getInfluencerAvailablePromotionIds(
   influencerId: string
@@ -804,6 +843,65 @@ export async function createInfluencer(
       ok: false,
       error: (json as any).message ?? (errText || 'Creación fallida'),
     };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Network error' };
+  }
+}
+
+/** Datos de una publicación de red social extraídos de una captura (POST /api/analyze-profile-image, type=post). */
+export interface SocialPostAnalysis {
+  platform: string | null;
+  username: string | null;
+  caption: string | null;
+  hashtags: string[];
+  postedAgo: { value: number; unit: string } | null;
+  postedDateText: string | null;
+  deviceClockText: string | null;
+  /** ISO: cuándo se tomó la captura (si se pudo saber). */
+  capturedAt: string | null;
+  /** ISO: capturedAt − antigüedad relativa; solo si ambos se conocen. */
+  postedAt: string | null;
+  likes: number | null;
+  comments: number | null;
+  saves: number | null;
+  shares: number | null;
+  views: number | null;
+  likesText: string | null;
+  visibleLinks: string[];
+  ctaText: string | null;
+}
+
+/** Analiza una captura de publicación (red social, usuario, fecha/hora, likes, etc.) con Gemini. */
+export async function analyzeSocialPostImage(
+  image: { uri: string; name?: string; type?: string },
+  capturedAt?: Date | null
+): Promise<{ ok: boolean; data?: SocialPostAnalysis; error?: string }> {
+  try {
+    const formData = new FormData();
+    const mimeType = image.type && image.type.includes('/') ? image.type : 'image/jpeg';
+    formData.append('image', {
+      uri: normalizeImageUri(image.uri),
+      name: image.name ?? 'post.jpg',
+      type: mimeType,
+    } as any);
+    formData.append('type', 'post');
+    if (capturedAt && !Number.isNaN(capturedAt.getTime())) {
+      formData.append('capturedAt', capturedAt.toISOString());
+    }
+    const res = await fetch(ANALYZE_PROFILE_API, {
+      method: 'POST',
+      body: formData,
+      headers: { Accept: 'application/json' },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const fallback = (json as any).message ?? (json as any).error ?? `HTTP ${res.status}`;
+      return { ok: false, error: formatHttpApiError(res.status, fallback) };
+    }
+    if ((json as any).success !== true || !(json as any).data) {
+      return { ok: false, error: (json as any).message ?? 'Análisis fallido' };
+    }
+    return { ok: true, data: (json as any).data as SocialPostAnalysis };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Network error' };
   }

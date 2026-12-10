@@ -46,7 +46,7 @@ function modalTranslations(language: 'en' | 'es') {
       qrIntentHint: 'Pagar: muestra tu QR. Cobrar: escanea el QR del pagador con la cámara.',
       qrNoWalletHint:
         'Sin dirección guardada: puedes cobrar escaneando abajo. Añade una dirección para que tu QR de pago incluya tu cuenta.',
-      goToWallet: 'Ir a Tus puntos',
+      goToWallet: 'Ir a Recompensas',
       close: 'Cerrar',
       payAmountLabel: `Importe a pagar (${TOKEN_SYMBOL})`,
       payMaxHint: `Límite máximo por pago: %s ${TOKEN_SYMBOL} (cámbialo en Configuración).`,
@@ -62,8 +62,9 @@ function modalTranslations(language: 'en' | 'es') {
         'Completa verificación KYC o KYB para ver la dirección completa. El QR sigue siendo válido.',
       largeAmountUsdLxeWalletHint: 'Para montos mayores a 20 USD, abre Tus puntos.',
       qrGenerating: 'Generando tu QR…',
-      accountIdLabel: 'ID de cuenta',
-      deviceIdLabel: 'ID de dispositivo (sin cuenta)',
+      accountIdLabel: 'ID DE CUENTA',
+      deviceIdLabel: 'ID DE DISPOSITIVO',
+      fullIdLabel: 'ID completo',
       offlineCachedIdQrHint: 'Mostrando tu QR guardado (sin conexión). Sigue siendo válido.',
     };
   }
@@ -75,7 +76,7 @@ function modalTranslations(language: 'en' | 'es') {
     qrIntentHint: 'Pay: show your QR. Receive: scan the payer’s QR with the camera.',
     qrNoWalletHint:
       'No saved address yet: you can still receive by scanning below. Add an address so your pay QR includes your account.',
-    goToWallet: 'Go to Your points',
+    goToWallet: 'Go to Rewards',
     close: 'Close',
     payAmountLabel: `Amount to pay (${TOKEN_SYMBOL})`,
     payMaxHint: `Max per payment: %s ${TOKEN_SYMBOL} (change it in Settings).`,
@@ -91,8 +92,9 @@ function modalTranslations(language: 'en' | 'es') {
       'Complete KYC or KYB to see your full address. The QR code still encodes the correct address.',
     largeAmountUsdLxeWalletHint: 'For amounts over 20 USD, open Your points.',
     qrGenerating: 'Generating your QR…',
-    accountIdLabel: 'Account ID',
-    deviceIdLabel: 'Device ID (no account)',
+    accountIdLabel: 'ACCOUNT ID',
+    deviceIdLabel: 'DEVICE ID',
+    fullIdLabel: 'Full ID',
     offlineCachedIdQrHint: 'Showing your saved QR (offline). Still valid.',
   };
 }
@@ -136,6 +138,8 @@ export default function AddressPayReceiveModal({
   const [ownerId, setOwnerId] = useState('');
   const [identityKind, setIdentityKind] = useState<'account' | 'guest'>('guest');
   const lastScanAt = useRef(0);
+  /** "Tag" corto y legible del id para mostrar grande, al estilo @handle (ref. Settings/Wallet card). */
+  const memberTag = useMemo(() => ownerId.replace(/^id_/, '').slice(0, 10).toUpperCase(), [ownerId]);
 
   useEffect(() => {
     if (!visible) return;
@@ -317,13 +321,43 @@ export default function AddressPayReceiveModal({
             removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
           >
             <Box bg="$white" borderRadius="$2xl" p="$5" alignItems="center" width="100%">
-              <Text fontSize="$lg" fontWeight="$bold" color={brand} mb="$1">
-                {t.title}
+              <Box
+                width={56}
+                height={56}
+                borderRadius={28}
+                bg={brand}
+                justifyContent="center"
+                alignItems="center"
+                mb="$2"
+              >
+                <Text fontSize="$xl" fontWeight="$bold" color="$white">
+                  D
+                </Text>
+              </Box>
+              <Text fontSize="$sm" color="$textLight600">
+                DameCodigo
               </Text>
               {chainLabel ? (
                 <Text fontSize="$xs" color={brand} fontWeight="$semibold" mb="$1">
                   {chainLabel}
                 </Text>
+              ) : null}
+              {ownerId ? (
+                <>
+                  <Text fontSize={26} fontWeight="$bold" color="$textLight900" textAlign="center" mt="$1">
+                    @{memberTag}
+                  </Text>
+                  <Text
+                    fontSize="$2xs"
+                    color="$textLight500"
+                    fontWeight="$semibold"
+                    letterSpacing={1}
+                    mb="$2"
+                    textAlign="center"
+                  >
+                    {identityKind === 'account' ? t.accountIdLabel : t.deviceIdLabel}
+                  </Text>
+                </>
               ) : null}
               <Text fontSize="$sm" color="$textLight600" mb="$2" textAlign="center">
                 {t.subtitle}
@@ -331,7 +365,7 @@ export default function AddressPayReceiveModal({
               {ownerId ? (
                 <Box bg="$backgroundLight50" borderRadius="$md" p="$2" mb="$2" width="100%">
                   <Text fontSize="$2xs" color="$textLight500" textAlign="center">
-                    {identityKind === 'account' ? t.accountIdLabel : t.deviceIdLabel}
+                    {t.fullIdLabel}
                   </Text>
                   <Text fontSize="$xs" color="$textLight800" fontWeight="$medium" textAlign="center" selectable>
                     {ownerId}
@@ -422,7 +456,7 @@ export default function AddressPayReceiveModal({
                     {t.payExceeded}
                   </Text>
                   <VStack space="sm" width="100%">
-                    <Button size="md" bg={brand} width="100%" onPress={() => nav('Wallet')}>
+                    <Button size="md" bg={brand} width="100%" onPress={() => nav('Rewards')}>
                       <ButtonText>{t.goToWallet}</ButtonText>
                     </Button>
                     <Button
@@ -450,8 +484,8 @@ export default function AddressPayReceiveModal({
                 </Text>
               ) : userQrIntent === 'pay' && userQRValue ? (
                 <VStack space="sm" width="100%" alignItems="center" mb="$3">
-                  <Box bg="$white" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200">
-                    <QRCode value={userQRValue} size={200} color={brand} backgroundColor="white" />
+                  <Box bg="$white" p="$4" borderRadius="$2xl" borderWidth={3} borderColor={brand}>
+                    <QRCode value={userQRValue} size={200} color="#111111" backgroundColor="white" />
                   </Box>
                   {isShowingCachedOfflineIdQr ? (
                     <Box width="100%" p="$2" bg="#EFF6FF" borderRadius="$md" borderWidth={1} borderColor="#BFDBFE">
@@ -484,7 +518,7 @@ export default function AddressPayReceiveModal({
                   variant="outline"
                   borderColor={brand}
                   width="100%"
-                  onPress={() => nav('Wallet')}
+                  onPress={() => nav('Rewards')}
                 >
                   <ButtonText color={brand}>{t.goToWallet}</ButtonText>
                 </Button>

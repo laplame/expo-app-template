@@ -98,6 +98,13 @@ import { buildNostrNoteFromMedia } from '../utils/nostrComposeMedia';
 import PromotionCard from '../components/PromotionCard';
 import { getPromotions, type ApiPromotionDoc } from '../services/promotionsApi';
 import { getCachedPromotions, setCachedPromotions } from '../services/storage';
+import {
+  buildDebateReplyEvent,
+  buildDebateTopicEvent,
+  fetchDebateReplies,
+  fetchDebateTopics,
+  type DebateTopic,
+} from '../services/nostrDebates';
 
 const MAX_COMPOSE_ATTACHMENTS = 4;
 
@@ -533,6 +540,21 @@ export default function NetworkP2PScreen() {
   const [wallLoading, setWallLoading] = useState(false);
   const [wallError, setWallError] = useState<string | null>(null);
 
+  /** Pestaña "Debates": hilos públicos (notas Nostr con tag #damecodigo-debate). */
+  const [viewMode, setViewMode] = useState<'feed' | 'debates'>('feed');
+  const [debateTopics, setDebateTopics] = useState<DebateTopic[]>([]);
+  const [debateLoading, setDebateLoading] = useState(false);
+  const [debatesLoadedOnce, setDebatesLoadedOnce] = useState(false);
+  const [activeDebate, setActiveDebate] = useState<DebateTopic | null>(null);
+  const [debateReplies, setDebateReplies] = useState<NostrFeedItem[]>([]);
+  const [debateRepliesLoading, setDebateRepliesLoading] = useState(false);
+  const [debateReplyText, setDebateReplyText] = useState('');
+  const [debateReplyPosting, setDebateReplyPosting] = useState(false);
+  const [newDebateOpen, setNewDebateOpen] = useState(false);
+  const [newDebateTitle, setNewDebateTitle] = useState('');
+  const [newDebateBody, setNewDebateBody] = useState('');
+  const [debatePosting, setDebatePosting] = useState(false);
+
   const qrSharePayload = useMemo(
     () => (pubHex ? encodeNprofileQrPayload(pubHex) : ''),
     [pubHex]
@@ -705,6 +727,105 @@ export default function NetworkP2PScreen() {
       setLoading(false);
     }
   }, [feedMode, following, hashtagState, nostrSocialPrefsReady]);
+
+  const loadDebates = useCallback(async () => {
+    const pool = poolRef.current;
+    if (!pool) return;
+    setDebateLoading(true);
+    try {
+      const topics = await fetchDebateTopics(pool, DEFAULT_NOSTR_RELAYS, { limit: 40 });
+      setDebateTopics(topics);
+    } catch {
+      // Sin red o relays caídos: se mantiene lo último cargado en memoria.
+    } finally {
+      setDebateLoading(false);
+      setDebatesLoadedOnce(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (viewMode === 'debates') void loadDebates();
+  }, [viewMode, loadDebates]);
+
+  const openDebateThread = useCallback(async (topic: DebateTopic) => {
+    setActiveDebate(topic);
+    setDebateReplyText('');
+    setDebateRepliesLoading(true);
+    const pool = poolRef.current;
+    try {
+      const replies = pool
+        ? await fetchDebateReplies(pool, DEFAULT_NOSTR_RELAYS, topic.id)
+        : [];
+      setDebateReplies(replies);
+    } catch {
+      setDebateReplies([]);
+    } finally {
+      setDebateRepliesLoading(false);
+    }
+  }, []);
+
+  const closeDebateThread = useCallback(() => {
+    setActiveDebate(null);
+    setDebateReplies([]);
+    setDebateReplyText('');
+  }, []);
+
+  const canPublishDebate = newDebateTitle.trim().length > 0 && newDebateBody.trim().length > 0;
+
+  const publishDebateTopic = useCallback(async () => {
+    const pool = poolRef.current;
+    const sk = skRef.current;
+    const title = newDebateTitle.trim();
+    const body = newDebateBody.trim();
+    if (!pool || !sk || !title || !body) {
+      Alert.alert('', t.newDebateNeedsContent);
+      return;
+    }
+    setDebatePosting(true);
+    try {
+      const ev = finalizeEvent(buildDebateTopicEvent(title, body), sk);
+      await pool.publish(DEFAULT_NOSTR_RELAYS, ev);
+      setNewDebateOpen(false);
+      setNewDebateTitle('');
+      setNewDebateBody('');
+      Alert.alert('', t.debatePosted);
+      await loadDebates();
+    } catch {
+      Alert.alert('', t.postFail);
+    } finally {
+      setDebatePosting(false);
+    }
+  }, [newDebateTitle, newDebateBody, loadDebates, t.newDebateNeedsContent, t.debatePosted, t.postFail]);
+
+  const canPublishDebateReply = debateReplyText.trim().length > 0;
+
+  const publishDebateReply = useCallback(async () => {
+    const pool = poolRef.current;
+    const sk = skRef.current;
+    const text = debateReplyText.trim();
+    if (!pool || !sk || !activeDebate || !text) return;
+    setDebateReplyPosting(true);
+    try {
+      const relayHint = DEFAULT_NOSTR_RELAYS[0] ?? '';
+      const ev = finalizeEvent(
+        buildDebateReplyEvent(activeDebate.id, activeDebate.pubkey, relayHint, text),
+        sk
+      );
+      await pool.publish(DEFAULT_NOSTR_RELAYS, ev);
+      setDebateReplyText('');
+      const replies = await fetchDebateReplies(pool, DEFAULT_NOSTR_RELAYS, activeDebate.id);
+      setDebateReplies(replies);
+      setDebateTopics((prev) =>
+        prev.map((topic) =>
+          topic.id === activeDebate.id ? { ...topic, replyCount: topic.replyCount + 1 } : topic
+        )
+      );
+    } catch {
+      Alert.alert('', t.debateReplyFail);
+    } finally {
+      setDebateReplyPosting(false);
+    }
+  }, [debateReplyText, activeDebate, t.debateReplyFail]);
 
   const persistFeedSession = useCallback(
     async (offset: number) => {
@@ -1141,6 +1262,7 @@ export default function NetworkP2PScreen() {
     await setNostrHashtag(h);
     setFeedMode('hashtag');
     await setNostrFeedMode('hashtag');
+    setViewMode('feed');
     setSearchOpen(false);
   };
 
@@ -1158,18 +1280,20 @@ export default function NetworkP2PScreen() {
   // Antes reservaba 56px extra para no tapar la barra inferior fija; ya no existe (ver
   // SocialLayerDrawer), así que solo queda el inset de zona segura.
   const bottomPad = Math.max(insets.bottom, 8);
-  const headerTitle = feedTitle(feedMode, hashtagState, t);
-  const tabIndicatorProgress = useSharedValue(feedMode === 'following' ? 1 : 0);
+  const headerTitle = viewMode === 'debates' ? t.debatesTab : feedTitle(feedMode, hashtagState, t);
+  const tabIndex = viewMode === 'debates' ? 2 : feedMode === 'following' ? 1 : 0;
+  const tabIndicatorProgress = useSharedValue(tabIndex);
   useEffect(() => {
-    if (feedMode === 'hashtag') return;
-    tabIndicatorProgress.value = withTiming(feedMode === 'following' ? 1 : 0, {
+    if (viewMode === 'feed' && feedMode === 'hashtag') return;
+    tabIndicatorProgress.value = withTiming(tabIndex, {
       duration: 220,
       easing: Easing.out(Easing.cubic),
     });
-  }, [feedMode, tabIndicatorProgress]);
+  }, [tabIndex, viewMode, feedMode, tabIndicatorProgress]);
   const tabIndicatorStyle = useAnimatedStyle(() => ({
-    left: `${tabIndicatorProgress.value * 50}%`,
+    left: `${tabIndicatorProgress.value * (100 / 3)}%`,
   }));
+  const showTabIndicator = viewMode === 'debates' || feedMode !== 'hashtag';
   const displayNickname = useMemo(() => {
     const nick = localProfile.displayName.trim();
     if (nick) return nick;
@@ -1366,6 +1490,45 @@ export default function NetworkP2PScreen() {
     ]
   );
 
+  const renderDebateTopic = useCallback(
+    ({ item }: { item: DebateTopic }) => (
+      <Pressable style={styles.postWrap} onPress={() => openDebateThread(item)}>
+        <View style={styles.postRow}>
+          <Image
+            source={{
+              uri:
+                (item.avatarUrl && item.avatarUrl.trim()) ||
+                `https://picsum.photos/seed/${item.pubkey.slice(0, 8)}/96/96`,
+            }}
+            style={styles.avatar}
+          />
+          <View style={styles.postMain}>
+            <View style={styles.nameRow}>
+              <Text style={styles.displayName} numberOfLines={1}>
+                {item.name}
+              </Text>
+              {item.verified ? <Text style={styles.verified}> ✓</Text> : null}
+              <Text style={styles.time}>
+                {' · '}
+                {formatRelativeTime(item.createdAt, t.now)}
+              </Text>
+            </View>
+            <Text style={styles.debateTopicTitle} numberOfLines={2}>
+              {item.title}
+            </Text>
+            <Text style={styles.body} numberOfLines={3}>
+              {item.content}
+            </Text>
+            <Text style={styles.debateReplyCount}>
+              💬 {item.replyCount} {item.replyCount === 1 ? t.debateReplyOne : t.debateReplyMany}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+    ),
+    [openDebateThread, t.now, t.debateReplyOne, t.debateReplyMany]
+  );
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <StatusBar style={themeDef.isDark ? 'light' : 'dark'} />
@@ -1412,14 +1575,17 @@ export default function NetworkP2PScreen() {
       <View style={styles.feedTabsRow}>
         <Pressable
           style={styles.feedTabBtn}
-          onPress={() => applyMode('latest')}
+          onPress={() => {
+            setViewMode('feed');
+            void applyMode('latest');
+          }}
           accessibilityRole="tab"
-          accessibilityState={{ selected: feedMode === 'latest' }}
+          accessibilityState={{ selected: viewMode === 'feed' && feedMode === 'latest' }}
         >
           <Text
             style={[
               styles.feedTabText,
-              feedMode === 'latest' && styles.feedTabTextActive,
+              viewMode === 'feed' && feedMode === 'latest' && styles.feedTabTextActive,
             ]}
           >
             {t.fypTab}
@@ -1427,20 +1593,38 @@ export default function NetworkP2PScreen() {
         </Pressable>
         <Pressable
           style={styles.feedTabBtn}
-          onPress={() => applyMode('following')}
+          onPress={() => {
+            setViewMode('feed');
+            void applyMode('following');
+          }}
           accessibilityRole="tab"
-          accessibilityState={{ selected: feedMode === 'following' }}
+          accessibilityState={{ selected: viewMode === 'feed' && feedMode === 'following' }}
         >
           <Text
             style={[
               styles.feedTabText,
-              feedMode === 'following' && styles.feedTabTextActive,
+              viewMode === 'feed' && feedMode === 'following' && styles.feedTabTextActive,
             ]}
           >
             {t.filterFollowing}
           </Text>
         </Pressable>
-        {feedMode !== 'hashtag' ? (
+        <Pressable
+          style={styles.feedTabBtn}
+          onPress={() => setViewMode('debates')}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: viewMode === 'debates' }}
+        >
+          <Text
+            style={[
+              styles.feedTabText,
+              viewMode === 'debates' && styles.feedTabTextActive,
+            ]}
+          >
+            {t.debatesTab}
+          </Text>
+        </Pressable>
+        {showTabIndicator ? (
           <Animated.View
             pointerEvents="none"
             style={[styles.feedTabIndicator, tabIndicatorStyle, { backgroundColor: palette.accent }]}
@@ -1448,6 +1632,29 @@ export default function NetworkP2PScreen() {
         ) : null}
       </View>
 
+      {viewMode === 'debates' ? (
+        <FlatList
+          data={debateTopics}
+          keyExtractor={(it) => it.id}
+          renderItem={renderDebateTopic}
+          extraData={debateTopics}
+          ItemSeparatorComponent={() => <View style={styles.sep} />}
+          contentContainerStyle={{ paddingBottom: fabBottom + 24 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={debateLoading}
+              onRefresh={loadDebates}
+              tintColor={palette.muted}
+            />
+          }
+          ListEmptyComponent={
+            debatesLoadedOnce && !debateLoading ? (
+              <Text style={styles.emptyHint}>{t.debatesEmpty}</Text>
+            ) : null
+          }
+        />
+      ) : (
+        <>
       <View style={styles.nostrBar}>
         <Text style={styles.nostrBarLabel}>{t.nostrBarLabel}</Text>
         <Text style={styles.nostrBarMeta} numberOfLines={1}>
@@ -1550,6 +1757,8 @@ export default function NetworkP2PScreen() {
           />
         }
       />
+        </>
+      )}
 
       <Modal
         visible={!!imageLightboxUri}
@@ -1693,9 +1902,147 @@ export default function NetworkP2PScreen() {
         </View>
       </Modal>
 
+      <Modal visible={!!activeDebate} transparent animationType="slide">
+        <View style={styles.composeBackdrop}>
+          <View
+            style={[
+              styles.composeCard,
+              { height: '86%', paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <View style={styles.bottomPanelHeader}>
+              <Text style={styles.composeTitle} numberOfLines={1}>
+                {activeDebate?.title || t.debateThreadTitle}
+              </Text>
+              <Pressable onPress={closeDebateThread} hitSlop={10} accessibilityRole="button">
+                <Text style={styles.bottomPanelClose}>{t.debateBackToList}</Text>
+              </Pressable>
+            </View>
+            {activeDebate ? (
+              <FlatList
+                data={debateReplies}
+                keyExtractor={(it) => it.id}
+                renderItem={renderPost}
+                extraData={[debateReplies, reactingId, likedIds, repostingId, repostedIds, savedIds]}
+                style={{ flex: 1 }}
+                ListHeaderComponent={
+                  <View style={styles.postWrap}>
+                    <View style={styles.postRow}>
+                      <Image
+                        source={{
+                          uri:
+                            (activeDebate.avatarUrl && activeDebate.avatarUrl.trim()) ||
+                            `https://picsum.photos/seed/${activeDebate.pubkey.slice(0, 8)}/96/96`,
+                        }}
+                        style={styles.avatar}
+                      />
+                      <View style={styles.postMain}>
+                        <View style={styles.nameRow}>
+                          <Text style={styles.displayName} numberOfLines={1}>
+                            {activeDebate.name}
+                          </Text>
+                          {activeDebate.verified ? (
+                            <Text style={styles.verified}> ✓</Text>
+                          ) : null}
+                          <Text style={styles.time}>
+                            {' · '}
+                            {formatRelativeTime(activeDebate.createdAt, t.now)}
+                          </Text>
+                        </View>
+                        <Text style={styles.debateTopicTitle}>{activeDebate.title}</Text>
+                        <NostrContentText
+                          content={activeDebate.content}
+                          bodyStyle={styles.body}
+                          accentColor={palette.accent}
+                          mutedColor={palette.muted}
+                          readMoreLabel={t.readMore}
+                          readLessLabel={t.readLess}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                }
+                ListEmptyComponent={
+                  debateRepliesLoading ? (
+                    <ActivityIndicator style={{ marginTop: 24 }} color={palette.accent} />
+                  ) : (
+                    <Text style={[styles.modalHint, { marginTop: 12 }]}>
+                      {t.debateRepliesEmpty}
+                    </Text>
+                  )
+                }
+              />
+            ) : null}
+            <View style={styles.debateReplyBar}>
+              <TextInput
+                value={debateReplyText}
+                onChangeText={setDebateReplyText}
+                placeholder={t.debateReplyPlaceholder}
+                placeholderTextColor={palette.muted}
+                style={styles.debateReplyInput}
+                multiline
+              />
+              <Pressable
+                onPress={publishDebateReply}
+                disabled={debateReplyPosting || !canPublishDebateReply}
+                style={[
+                  styles.btnPrimary,
+                  { marginTop: 0 },
+                  (debateReplyPosting || !canPublishDebateReply) && styles.btnDisabled,
+                ]}
+              >
+                <Text style={styles.btnPrimaryText}>
+                  {debateReplyPosting ? t.posting : t.debateReplySend}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={newDebateOpen} transparent animationType="slide">
+        <View style={styles.composeBackdrop}>
+          <View style={[styles.composeCard, { paddingBottom: insets.bottom + 16 }]}>
+            <Text style={styles.composeTitle}>{t.newDebate}</Text>
+            <TextInput
+              value={newDebateTitle}
+              onChangeText={setNewDebateTitle}
+              placeholder={t.newDebateTitlePlaceholder}
+              placeholderTextColor={palette.muted}
+              style={styles.smallInput}
+            />
+            <TextInput
+              value={newDebateBody}
+              onChangeText={setNewDebateBody}
+              placeholder={t.newDebateBodyPlaceholder}
+              placeholderTextColor={palette.muted}
+              multiline
+              style={styles.composeInput}
+            />
+            <View style={styles.composeActions}>
+              <Pressable onPress={() => setNewDebateOpen(false)} style={styles.btnGhost}>
+                <Text style={styles.btnGhostText}>{t.cancel}</Text>
+              </Pressable>
+              <Pressable
+                onPress={publishDebateTopic}
+                disabled={debatePosting || !canPublishDebate}
+                style={[
+                  styles.btnPrimary,
+                  (debatePosting || !canPublishDebate) && styles.btnDisabled,
+                ]}
+              >
+                <Text style={styles.btnPrimaryText}>
+                  {debatePosting ? t.posting : t.newDebatePublish}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <Pressable
         style={[styles.fab, { bottom: fabBottom }]}
-        onPress={() => setComposeOpen(true)}
+        onPress={() => (viewMode === 'debates' ? setNewDebateOpen(true) : setComposeOpen(true))}
       >
         <Text style={styles.fabPlus}>+</Text>
       </Pressable>
@@ -1972,17 +2319,15 @@ export default function NetworkP2PScreen() {
               toggleKycPanel();
             }}
           />
-          {FEATURE_CRYPTO ? (
           <SocialDrawerRow
             palette={palette}
             icon="⚡"
-            label={language === 'es' ? 'Tus puntos' : 'Your points'}
+            label={language === 'es' ? 'Recompensas' : 'Rewards'}
             onPress={() => {
               setSocialDrawerOpen(false);
-              navigation.navigate('Wallet');
+              navigation.navigate('Rewards');
             }}
           />
-          ) : null}
           <SocialDrawerRow
             palette={palette}
             icon="◔"
@@ -2027,13 +2372,19 @@ export default function NetworkP2PScreen() {
             <Text style={styles.modalTitle}>{t.filterTitle}</Text>
             <Pressable
               style={styles.filterRow}
-              onPress={() => applyMode('latest')}
+              onPress={() => {
+                setViewMode('feed');
+                void applyMode('latest');
+              }}
             >
               <Text style={styles.filterRowText}>{t.filterLatest}</Text>
             </Pressable>
             <Pressable
               style={styles.filterRow}
-              onPress={() => applyMode('following')}
+              onPress={() => {
+                setViewMode('feed');
+                void applyMode('following');
+              }}
             >
               <Text style={styles.filterRowText}>{t.filterFollowing}</Text>
             </Pressable>
@@ -2048,7 +2399,10 @@ export default function NetworkP2PScreen() {
             />
             <Pressable
               style={styles.btnPrimary}
-              onPress={() => applyMode('hashtag')}
+              onPress={() => {
+                setViewMode('feed');
+                void applyMode('hashtag');
+              }}
             >
               <Text style={styles.btnPrimaryText}>{t.applyFilter}</Text>
             </Pressable>
@@ -2273,7 +2627,7 @@ export default function NetworkP2PScreen() {
             <Pressable
               onPress={() => {
                 setValueOpen(false);
-                navigation.navigate('Wallet');
+                navigation.navigate('Rewards');
               }}
               style={styles.btnPrimary}
             >
@@ -2533,6 +2887,29 @@ function createNetworkP2PStyles(c: SocialLayerColors) {
     textAlign: 'center',
   },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginLeft: 58 },
+  debateTopicTitle: { color: c.text, fontSize: 16, fontWeight: '700', marginTop: 4, marginBottom: 2 },
+  debateReplyCount: { color: c.muted, fontSize: 13, marginTop: 6 },
+  debateReplyBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingTop: 10,
+    paddingHorizontal: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: c.line,
+  },
+  debateReplyInput: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 100,
+    color: c.text,
+    fontSize: 15,
+    textAlignVertical: 'top',
+    borderWidth: 1,
+    borderColor: c.line,
+    borderRadius: 10,
+    padding: 10,
+  },
   postWrap: { paddingVertical: 12, paddingHorizontal: 12 },
   repostBanner: { color: c.muted, fontSize: 12, marginBottom: 6, marginLeft: 46 },
   postRow: { flexDirection: 'row', alignItems: 'flex-start' },

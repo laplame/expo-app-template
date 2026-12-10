@@ -63,6 +63,8 @@ react {
     autolinkLibrariesWithApp()
 }
 
+def appVersionJson = new groovy.json.JsonSlurper().parse(file("${projectRoot}/version.json"))
+
 /**
  * Set this to true in release builds to optimize the app using [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization).
  */
@@ -92,8 +94,8 @@ android {
         applicationId 'com.damecodigo.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.1.0"
+        versionCode (appVersionJson.build as int)
+        versionName appVersionJson.version
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

@@ -10,7 +10,7 @@ import {
   ButtonText,
 } from '@gluestack-ui/themed';
 import { StatusBar } from 'expo-status-bar';
-import { Linking, Platform, StyleSheet } from 'react-native';
+import { Alert, Linking, Platform, StyleSheet } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { useSettings } from '../context/SettingsContext';
@@ -105,6 +105,11 @@ function getTranslations(language: 'en' | 'es') {
       minutes: 'min a pie',
       viewRoute: 'Ver ruta',
       completedBy: 'personas la completaron',
+      locationDisclosureTitle: 'Uso de tu ubicación',
+      locationDisclosureBody:
+        'Usamos tu ubicación para mostrarte promociones y rutas cercanas en el mapa, y para desbloquear cupones que requieren estar dentro de la tienda. No se usa para ningún otro fin.',
+      locationDisclosureAccept: 'Permitir ubicación',
+      locationDisclosureDecline: 'Ahora no',
     };
   }
   return {
@@ -128,6 +133,11 @@ function getTranslations(language: 'en' | 'es') {
     minutes: 'min on foot',
     viewRoute: 'View route',
     completedBy: 'people completed it',
+    locationDisclosureTitle: 'Using your location',
+    locationDisclosureBody:
+      'We use your location to show nearby promotions and routes on the map, and to unlock coupons that require being inside the store. It is not used for anything else.',
+    locationDisclosureAccept: 'Allow location',
+    locationDisclosureDecline: 'Not now',
   };
 }
 
@@ -170,7 +180,7 @@ export default function PromotionsMapScreen() {
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+    const requestLocation = async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status === 'granted' && mounted) {
@@ -180,7 +190,17 @@ export default function PromotionsMapScreen() {
       } catch {
         // ignore
       }
-    })();
+    };
+    // Disclosure in-app antes del prompt del sistema (requerido por política de permisos
+    // sensibles de Play): el usuario ve por qué pedimos ubicación antes de ver el diálogo del OS.
+    Alert.alert(
+      t.locationDisclosureTitle,
+      t.locationDisclosureBody,
+      [
+        { text: t.locationDisclosureDecline, style: 'cancel' },
+        { text: t.locationDisclosureAccept, onPress: () => void requestLocation() },
+      ]
+    );
     return () => { mounted = false; };
   }, []);
 

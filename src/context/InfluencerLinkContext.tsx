@@ -9,6 +9,7 @@ import {
   type LinkedInfluencerProfile,
 } from '../services/storage';
 import { getInfluencerPublicSlug, getSiteOrigin, parseInfluencerProfileInput } from '../utils/influencerProfileUrl';
+import { useWalletBalance } from './WalletBalanceContext';
 
 type LinkResult = { ok: true } | { ok: false; error: string };
 
@@ -19,6 +20,8 @@ type InfluencerLinkContextValue = {
   influencerMode: boolean;
   linkFromInput: (raw: string) => Promise<LinkResult>;
   clearLink: () => Promise<void>;
+  /** Vuelve a pedir el perfil al servidor (ej. tras publicar una promoción, para refrescar puntos). */
+  refreshLinked: () => Promise<void>;
 };
 
 const InfluencerLinkContext = createContext<InfluencerLinkContextValue | null>(null);
@@ -28,16 +31,21 @@ function profileFromDoc(doc: InfluencerDoc, fallbackSlug: string): LinkedInfluen
   if (!/^[a-f0-9]{24}$/i.test(influencerId)) return null;
   const slug = getInfluencerPublicSlug(doc) || fallbackSlug || influencerId;
   const displayName = (doc.displayName || doc.name || doc.username || slug).trim();
+  const shortCode = (doc.profileShortCode || '').trim().toUpperCase() || undefined;
+  const points = typeof doc.points === 'number' && Number.isFinite(doc.points) ? doc.points : undefined;
   return {
     url: `${getSiteOrigin()}/influencer/${slug}`,
     slug,
     influencerId,
     displayName,
+    profileShortCode: shortCode,
+    points,
   };
 }
 
 export function InfluencerLinkProvider({ children }: { children: React.ReactNode }) {
   const { language } = useSettings();
+  const { grantInfluencerLinkBonus } = useWalletBalance();
   const [ready, setReady] = useState(false);
   const [linked, setLinked] = useState<LinkedInfluencerProfile | null>(null);
 
@@ -57,7 +65,10 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
     loadPersistedInfluencerLink()
       .then(async (profile) => {
         if (cancelled) return;
-        if (profile) setLinked(profile);
+        if (profile) {
+          setLinked(profile);
+          void grantInfluencerLinkBonus();
+        }
         setReady(true);
         if (profile?.influencerId) await syncSavedId(profile.influencerId);
       })
@@ -74,7 +85,7 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
       cancelled = true;
       sub.remove();
     };
-  }, [syncSavedId]);
+  }, [syncSavedId, grantInfluencerLinkBonus]);
 
   const linkFromInput = useCallback(
     async (raw: string): Promise<LinkResult> => {
@@ -112,15 +123,21 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
       }
       await setLinkedInfluencerProfile(profile);
       setLinked(profile);
+      void grantInfluencerLinkBonus();
       return { ok: true };
     },
-    [language]
+    [language, grantInfluencerLinkBonus]
   );
 
   const clearLink = useCallback(async () => {
     await clearLinkedInfluencerProfile();
     setLinked(null);
   }, []);
+
+  const refreshLinked = useCallback(async () => {
+    if (!linked?.influencerId) return;
+    await syncSavedId(linked.influencerId);
+  }, [linked?.influencerId, syncSavedId]);
 
   const value = useMemo<InfluencerLinkContextValue>(
     () => ({
@@ -129,8 +146,9 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
       influencerMode: linked != null,
       linkFromInput,
       clearLink,
+      refreshLinked,
     }),
-    [ready, linked, linkFromInput, clearLink]
+    [ready, linked, linkFromInput, clearLink, refreshLinked]
   );
 
   return <InfluencerLinkContext.Provider value={value}>{children}</InfluencerLinkContext.Provider>;

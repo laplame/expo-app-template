@@ -1,6 +1,8 @@
 /**
- * Alta de promoción CryptoMarketing (mismo contrato que BizneAI: precios, cashback
- * en tokens y borrador en POST /api/promotions). Solo con perfil de influencer vinculado.
+ * Alta de promoción CryptoMarketing "in situ" (promotionKind: 'in_situ'): referido de calle
+ * que levanta un influencer sobre un negocio, sin que el negocio la apruebe para publicarse —
+ * se publica de inmediato (POST /api/promotions). El negocio solo interviene al validar y
+ * canjear el cupón desde la app de BizneAI. Solo con perfil de influencer vinculado.
  */
 import React, { useMemo, useState } from 'react';
 import {
@@ -15,12 +17,15 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { useSettings } from '../context/SettingsContext';
 import { useInfluencerLink } from '../context/InfluencerLinkContext';
+import { useWalletBalance } from '../context/WalletBalanceContext';
+import { FEATURE_CRYPTO } from '../features';
 import { useBrandTheme } from '../theme/useBrandTheme';
 import {
   analyzePromotionImage,
@@ -28,6 +33,7 @@ import {
   type PromotionImage,
   type PromotionPayload,
 } from '../services/promotionsApi';
+import StoreSearchField, { type StoreSelection } from '../components/StoreSearchField';
 
 const OFFER_TYPES = ['cashback_fixed', 'cashback_percentage', 'percentage', 'bogo'] as const;
 type OfferType = (typeof OFFER_TYPES)[number];
@@ -48,7 +54,8 @@ export default function CryptoMarketingUploadScreen() {
   const { brand } = useBrandTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { linked } = useInfluencerLink();
+  const { linked, refreshLinked } = useInfluencerLink();
+  const { addLuxaeBalance } = useWalletBalance();
   const es = language === 'es';
 
   const defaultUntil = useMemo(() => {
@@ -64,36 +71,63 @@ export default function CryptoMarketingUploadScreen() {
   const [productName, setProductName] = useState('');
   const [storeName, setStoreName] = useState('');
   const [city, setCity] = useState('');
+  const [storeLat, setStoreLat] = useState<number | undefined>(undefined);
+  const [storeBizneShopId, setStoreBizneShopId] = useState<string | undefined>(undefined);
+  const [storeLng, setStoreLng] = useState<number | undefined>(undefined);
+  const [fetchingGps, setFetchingGps] = useState(false);
+  /** Redención in situ (geocaching): el cliente debe estar en la tienda para canjear el cupón. */
+  const [gpsRedemption, setGpsRedemption] = useState(true);
   const [originalPrice, setOriginalPrice] = useState('');
   const [currentPrice, setCurrentPrice] = useState('');
-  const [cashbackValue, setCashbackValue] = useState('');
   const [totalQuantity, setTotalQuantity] = useState('');
   const [offerType, setOfferType] = useState<OfferType>('cashback_fixed');
   const [promoCurrency, setPromoCurrency] = useState<'MXN' | 'USD'>(currency === 'MXN' ? 'MXN' : 'USD');
   const [validUntil, setValidUntil] = useState(defaultUntil);
 
+  /** % de descuento entre precio de lista y de oferta — solo sirve de ejemplo para el cálculo. */
+  const discountPercentage = useMemo(() => {
+    const list = parseAmount(originalPrice);
+    const sale = parseAmount(currentPrice);
+    if (list == null || sale == null || list <= 0 || sale < 0 || sale > list) return 0;
+    return Math.round(((list - sale) / list) * 10000) / 100;
+  }, [originalPrice, currentPrice]);
+
+  /** Cashback en tokens: siempre descuento ÷ 4, nunca se escribe a mano. */
+  const autoCashbackValue = useMemo(() => Math.round((discountPercentage / 4) * 100) / 100, [discountPercentage]);
+
   const copy = es
     ? {
         title: 'CryptoMarketing',
-        hint: 'Publica un borrador con precio de lista, precio de oferta y cashback en tokens. La tienda lo activa en BizneAI.',
+        hint: 'Publica una promoción in situ (de calle): precio de lista, precio de oferta y cashback en tokens. Se publica de inmediato, sin que el negocio la apruebe. El negocio solo valida y canjea el cupón desde la app de BizneAI cuando el cliente lo presente.',
         needLink: 'Vincula tu perfil de influencer para subir promociones.',
         goLink: 'Influencers y votar',
         gallery: 'Galería',
         camera: 'Cámara',
         analyze: 'Analizar foto',
         analyzing: 'Analizando…',
+        gps: 'Usar mi ubicación GPS',
+        gpsBusy: 'Obteniendo ubicación…',
+        gpsSet: 'Ubicación capturada',
+        locationDenied: 'Ubicación denegada. Actívala en Ajustes.',
+        locationError: 'No se pudo obtener la ubicación.',
+        gpsRedemptionLabel: 'Redención in situ (requiere GPS)',
+        gpsRedemptionHint:
+          'El cliente debe estar físicamente en la tienda para canjear el cupón (geocaching de promociones). Si lo desmarcas, el cupón se puede canjear sin validar ubicación.',
+        gpsMissing: 'Captura el GPS de la tienda para activar la redención in situ.',
         fieldTitle: 'Título de la promoción',
         fieldProduct: 'Producto',
         fieldStore: 'Tienda',
         fieldCity: 'Ciudad',
         fieldList: 'Precio de lista',
         fieldSale: 'Precio de oferta',
-        fieldCash: 'Cashback en tokens',
+        priceHint: 'El precio de lista y el de oferta son solo un ejemplo para calcular el % de descuento de la promoción.',
+        fieldCash: 'Cashback en tokens (automático)',
+        cashHint: (pct: number, cash: number) => `Descuento ${pct}% ÷ 4 = ${cash} tokens de cashback. Se calcula solo.`,
         fieldQty: 'Cupones disponibles',
         fieldUntil: 'Vigente hasta (AAAA-MM-DD)',
         offer: 'Tipo de oferta',
-        publish: 'Guardar borrador',
-        publishing: 'Guardando…',
+        publish: 'Publicar promoción in situ',
+        publishing: 'Publicando…',
         as: 'Publicas como',
         offers: {
           cashback_fixed: 'Tokens fijos',
@@ -104,25 +138,36 @@ export default function CryptoMarketingUploadScreen() {
       }
     : {
         title: 'CryptoMarketing',
-        hint: 'Save a draft with list price, sale price, and token cashback. The shop activates it in BizneAI.',
+        hint: 'Publish an in-situ (street) promotion: list price, sale price, and token cashback. It goes live immediately, no business approval needed. The business only validates and redeems the coupon from the BizneAI app when the customer shows up.',
         needLink: 'Link your influencer profile to upload promotions.',
         goLink: 'Influencers & Vote',
         gallery: 'Gallery',
         camera: 'Camera',
         analyze: 'Analyze photo',
         analyzing: 'Analyzing…',
+        gps: 'Use my GPS location',
+        gpsBusy: 'Getting location…',
+        gpsSet: 'Location captured',
+        locationDenied: 'Location denied. Enable it in Settings.',
+        locationError: 'Could not get location.',
+        gpsRedemptionLabel: 'In-situ redemption (requires GPS)',
+        gpsRedemptionHint:
+          'The customer must be physically at the store to redeem the coupon (promotion geocaching). If you uncheck this, the coupon can be redeemed without location validation.',
+        gpsMissing: 'Capture the store GPS to enable in-situ redemption.',
         fieldTitle: 'Promotion title',
         fieldProduct: 'Product',
         fieldStore: 'Store',
         fieldCity: 'City',
         fieldList: 'List price',
         fieldSale: 'Sale price',
-        fieldCash: 'Token cashback',
+        priceHint: 'The list price and sale price are just an example to compute the promotion’s discount %.',
+        fieldCash: 'Token cashback (automatic)',
+        cashHint: (pct: number, cash: number) => `Discount ${pct}% ÷ 4 = ${cash} cashback tokens. Calculated automatically.`,
         fieldQty: 'Coupons available',
         fieldUntil: 'Valid until (YYYY-MM-DD)',
         offer: 'Offer type',
-        publish: 'Save draft',
-        publishing: 'Saving…',
+        publish: 'Publish in-situ promotion',
+        publishing: 'Publishing…',
         as: 'Publishing as',
         offers: {
           cashback_fixed: 'Fixed tokens',
@@ -188,9 +233,46 @@ export default function CryptoMarketingUploadScreen() {
     if (data.productName) setProductName(data.productName);
     if (typeof data.originalPrice === 'number') setOriginalPrice(String(data.originalPrice));
     if (typeof data.currentPrice === 'number') setCurrentPrice(String(data.currentPrice));
-    if (typeof data.cashbackValue === 'number') setCashbackValue(String(data.cashbackValue));
     if (data.offerType && (OFFER_TYPES as readonly string[]).includes(data.offerType)) {
       setOfferType(data.offerType as OfferType);
+    }
+  };
+
+  const getLocation = async () => {
+    setFetchingGps(true);
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== 'granted') {
+        Alert.alert(copy.title, copy.locationDenied);
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const lat = loc.coords.latitude;
+      const lng = loc.coords.longitude;
+      setStoreLat(lat);
+      setStoreLng(lng);
+      if (!city.trim()) {
+        try {
+          const [place] = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+          if (place?.city) setCity(place.city);
+        } catch {
+          // Reverse geocoding es best-effort; el GPS ya quedó capturado aunque falle.
+        }
+      }
+    } catch (e) {
+      Alert.alert(copy.title, (e as Error)?.message ?? copy.locationError);
+    } finally {
+      setFetchingGps(false);
+    }
+  };
+
+  const handleStoreSelect = (selection: StoreSelection) => {
+    setStoreName(selection.name);
+    setStoreBizneShopId(selection.bizneShopId);
+    if (selection.city) setCity(selection.city);
+    if (selection.lat != null && selection.lng != null) {
+      setStoreLat(selection.lat);
+      setStoreLng(selection.lng);
     }
   };
 
@@ -199,7 +281,6 @@ export default function CryptoMarketingUploadScreen() {
     const cleanTitle = title.trim();
     const list = parseAmount(originalPrice);
     const sale = parseAmount(currentPrice);
-    const cash = parseAmount(cashbackValue);
     const qty = parseAmount(totalQuantity);
     if (!cleanTitle) {
       Alert.alert(copy.title, es ? 'Escribe el título.' : 'Enter a title.');
@@ -214,8 +295,20 @@ export default function CryptoMarketingUploadScreen() {
       );
       return;
     }
-    if ((offerType === 'cashback_fixed' || offerType === 'cashback_percentage') && (cash == null || cash <= 0)) {
-      Alert.alert(copy.title, es ? 'Indica el cashback en tokens.' : 'Enter the token cashback.');
+    if (
+      (offerType === 'cashback_fixed' || offerType === 'cashback_percentage') &&
+      autoCashbackValue <= 0
+    ) {
+      Alert.alert(
+        copy.title,
+        es
+          ? 'El precio de oferta debe ser menor al de lista para calcular el cashback en tokens.'
+          : 'The sale price must be lower than the list price to calculate the token cashback.'
+      );
+      return;
+    }
+    if (gpsRedemption && (storeLat == null || storeLng == null)) {
+      Alert.alert(copy.title, copy.gpsMissing);
       return;
     }
 
@@ -226,7 +319,7 @@ export default function CryptoMarketingUploadScreen() {
       return;
     }
 
-    const discount = list > 0 ? Math.round(((list - sale) / list) * 10000) / 100 : 0;
+    const hasCoords = storeLat != null && storeLng != null;
     const payload: PromotionPayload = {
       title: cleanTitle,
       productName: productName.trim() || cleanTitle,
@@ -235,20 +328,32 @@ export default function CryptoMarketingUploadScreen() {
       originalPrice: list,
       currentPrice: sale,
       currency: promoCurrency,
-      discountPercentage: discount,
+      discountPercentage,
       offerType,
-      cashbackValue: cash,
+      cashbackValue: autoCashbackValue,
       totalQuantity: qty != null && qty > 0 ? Math.floor(qty) : undefined,
       storeName: storeName.trim() || linked.displayName,
       storeLocation: {
         city: city.trim() || undefined,
         country: es ? 'México' : 'Mexico',
+        coordinates: hasCoords ? { lat: storeLat as number, lng: storeLng as number } : undefined,
       },
+      storeLatitude: storeLat,
+      storeLongitude: storeLng,
       isPhysicalStore: true,
       validFrom: new Date().toISOString(),
       validUntil: untilDate ? untilDate.toISOString() : undefined,
-      status: 'draft',
+      // Promoción "in situ": el influencer la publica directo, sin que el negocio la apruebe —
+      // salvo que la tienda elegida sea una tienda BizneAI real (shopId), en cuyo caso el backend
+      // la deja en "draft" hasta que el negocio la autorice desde Crypto Marketing en su app.
+      promotionKind: 'in_situ',
+      sourceChannel: 'mobile_app',
       redirectInsteadOfQr: false,
+      // Redención in situ (geocaching): activateByGps/gpsRadiusMeters en el backend, validados
+      // contra storeLocation.coordinates — solo se activa si el checkbox está marcado.
+      gpsActivationEnabled: gpsRedemption,
+      locationRadiusMeters: gpsRedemption ? 500 : undefined,
+      shopId: storeBizneShopId,
       submittedByUserId: linked.influencerId,
       source: 'cryptomarketing',
       medium: linked.influencerId,
@@ -261,19 +366,40 @@ export default function CryptoMarketingUploadScreen() {
       Alert.alert(copy.title, result.error || (es ? 'No se pudo guardar.' : 'Could not save.'));
       return;
     }
+    const resultStatus = (result.data as Record<string, unknown> | undefined)?.status;
+    const pendingShopAuthorization = resultStatus === 'draft';
+    // El "+10 LUXAE" de este mensaje antes solo lo acreditaba el backend al ledger de payout del
+    // influencer (InfluencerSplitTokenLedger), que no alimenta el saldo de "L4D Recompensas" en
+    // Home (ese lee ConsumerTokenLedger vía /wallet/balance). Se acredita también aquí, local,
+    // igual que hace UploadPromotionsScreen para la misma recompensa por subir una promoción.
+    if (FEATURE_CRYPTO) {
+      await addLuxaeBalance(10, {
+        titleEs: 'Recompensa por subir promoción (CryptoMarketing)',
+        titleEn: 'Reward for uploading a promotion (CryptoMarketing)',
+      });
+    }
     Alert.alert(
       copy.title,
-      es
-        ? 'Borrador guardado. La tienda lo revisa y lo activa desde BizneAI.'
-        : 'Draft saved. The shop reviews and activates it from BizneAI.'
+      pendingShopAuthorization
+        ? es
+          ? 'Promoción enviada (+10 puntos y +10 LUXAE a tu saldo). Como etiquetaste una tienda de BizneAI, queda pendiente de que el negocio la autorice desde su app antes de activarse.'
+          : 'Promotion submitted (+10 points and +10 LUXAE to your balance). Since you tagged a BizneAI store, it stays pending until the business authorizes it from their app.'
+        : es
+          ? 'Promoción in situ publicada (+10 puntos y +10 LUXAE a tu saldo). Ya está visible para los usuarios; el negocio solo valida y canjea el cupón desde la app de BizneAI.'
+          : 'In-situ promotion published (+10 points and +10 LUXAE to your balance). It is already visible to users; the business only validates and redeems the coupon from the BizneAI app.'
     );
+    void refreshLinked();
     setTitle('');
     setProductName('');
     setOriginalPrice('');
     setCurrentPrice('');
-    setCashbackValue('');
     setTotalQuantity('');
     setImages([]);
+    setStoreName('');
+    setStoreBizneShopId(undefined);
+    setCity('');
+    setStoreLat(undefined);
+    setStoreLng(undefined);
   };
 
   if (!linked) {
@@ -321,6 +447,30 @@ export default function CryptoMarketingUploadScreen() {
         {analyzing ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{copy.analyze}</Text>}
       </Pressable>
 
+      <Pressable style={styles.checkboxRow} onPress={() => setGpsRedemption((v) => !v)}>
+        <View style={[styles.checkbox, { borderColor: brand }, gpsRedemption && { backgroundColor: brand }]}>
+          {gpsRedemption ? <Text style={styles.checkboxMark}>✓</Text> : null}
+        </View>
+        <Text style={styles.checkboxLabel}>{copy.gpsRedemptionLabel}</Text>
+      </Pressable>
+      <Text style={styles.hint}>{copy.gpsRedemptionHint}</Text>
+
+      {gpsRedemption ? (
+        <Pressable
+          style={[styles.secondary, { borderColor: brand, marginBottom: 16, marginTop: 10 }, fetchingGps && styles.disabled]}
+          disabled={fetchingGps}
+          onPress={() => void getLocation()}
+        >
+          {fetchingGps ? (
+            <ActivityIndicator color={brand} />
+          ) : (
+            <Text style={[styles.secondaryText, { color: brand }]}>
+              {storeLat != null ? `${copy.gpsSet} ✓` : copy.gps}
+            </Text>
+          )}
+        </Pressable>
+      ) : null}
+
       <Text style={styles.label}>{copy.offer}</Text>
       <View style={styles.chips}>
         {OFFER_TYPES.map((item) => {
@@ -339,12 +489,20 @@ export default function CryptoMarketingUploadScreen() {
 
       <Field value={title} onChangeText={setTitle} placeholder={copy.fieldTitle} />
       <Field value={productName} onChangeText={setProductName} placeholder={copy.fieldProduct} />
-      <Field value={storeName} onChangeText={setStoreName} placeholder={copy.fieldStore} />
+      <StoreSearchField
+        value={storeName}
+        onSelect={handleStoreSelect}
+        brand={brand}
+        coords={storeLat != null && storeLng != null ? { lat: storeLat, lng: storeLng } : null}
+        influencerId={linked.influencerId}
+        language={language === 'es' ? 'es' : 'en'}
+      />
       <Field value={city} onChangeText={setCity} placeholder={copy.fieldCity} />
       <View style={styles.row}>
         <Field value={originalPrice} onChangeText={setOriginalPrice} placeholder={copy.fieldList} keyboard="decimal-pad" flex />
         <Field value={currentPrice} onChangeText={setCurrentPrice} placeholder={copy.fieldSale} keyboard="decimal-pad" flex />
       </View>
+      <Text style={styles.hint}>{copy.priceHint}</Text>
       <View style={styles.row}>
         {(['MXN', 'USD'] as const).map((item) => {
           const on = promoCurrency === item;
@@ -359,7 +517,11 @@ export default function CryptoMarketingUploadScreen() {
           );
         })}
       </View>
-      <Field value={cashbackValue} onChangeText={setCashbackValue} placeholder={copy.fieldCash} keyboard="decimal-pad" />
+      <View style={styles.readOnlyField}>
+        <Text style={styles.readOnlyLabel}>{copy.fieldCash}</Text>
+        <Text style={styles.readOnlyValue}>{autoCashbackValue}</Text>
+      </View>
+      <Text style={styles.hint}>{copy.cashHint(discountPercentage, autoCashbackValue)}</Text>
       <Field value={totalQuantity} onChangeText={setTotalQuantity} placeholder={copy.fieldQty} keyboard="number-pad" />
       <Field value={validUntil} onChangeText={setValidUntil} placeholder={copy.fieldUntil} />
 
@@ -437,4 +599,27 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.45 },
   previews: { marginBottom: 12 },
   preview: { width: 88, height: 88, borderRadius: 10, marginRight: 8, backgroundColor: '#eee' },
+  hint: { fontSize: 12, lineHeight: 17, color: '#8b9098', marginTop: -4, marginBottom: 10 },
+  checkboxRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxMark: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  checkboxLabel: { fontSize: 14, fontWeight: '600', color: '#141414', flex: 1 },
+  readOnlyField: {
+    borderWidth: 1,
+    borderColor: '#d5d8de',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 6,
+    backgroundColor: '#f0f0f0',
+  },
+  readOnlyLabel: { fontSize: 12, color: '#8b9098' },
+  readOnlyValue: { fontSize: 16, fontWeight: '700', color: '#141414', marginTop: 2 },
 });

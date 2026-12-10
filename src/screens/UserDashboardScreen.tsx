@@ -14,7 +14,6 @@ import { useBrandTheme } from '../theme/useBrandTheme';
 import { useWalletBalance } from '../context/WalletBalanceContext';
 import { isKycComplete } from '../services/storage';
 import type { RootStackParamList } from '../navigation/AppNavigator';
-import { FEATURE_CRYPTO } from '../features';
 import { getRoleLabel } from '../types/authRoles';
 
 export default function UserDashboardScreen() {
@@ -51,11 +50,11 @@ export default function UserDashboardScreen() {
             kyc: 'Verificación KYC',
             kycDone: 'Completada',
             kycPending: 'Pendiente — completa NYC en el menú',
-            wallet: 'Tus puntos',
+            wallet: 'Recompensas',
             actions: 'Accesos rápidos',
             coupons: 'Ver cupones',
             kycScreen: 'Completar KYC',
-            walletScreen: 'Ver tus puntos',
+            walletScreen: 'Ver recompensas',
             influencers: 'Influencers y votar',
             login: 'Iniciar sesión',
             logout: 'Cerrar sesión',
@@ -68,11 +67,11 @@ export default function UserDashboardScreen() {
             kyc: 'KYC verification',
             kycDone: 'Complete',
             kycPending: 'Pending — complete NYC from the menu',
-            wallet: 'Your points',
+            wallet: 'Rewards',
             actions: 'Quick access',
             coupons: 'View coupons',
             kycScreen: 'Complete KYC',
-            walletScreen: 'View your points',
+            walletScreen: 'View rewards',
             influencers: 'Influencers & vote',
             login: 'Sign in',
             logout: 'Sign out',
@@ -129,7 +128,6 @@ export default function UserDashboardScreen() {
             value={kycDone ? strings.kycDone : strings.kycPending}
             ok={kycDone}
           />
-          {FEATURE_CRYPTO ? (
           <StatCard
             brand={brand}
             label={strings.wallet}
@@ -138,7 +136,6 @@ export default function UserDashboardScreen() {
             })} ${language === 'es' ? 'puntos' : 'points'}`}
             ok
           />
-          ) : null}
         </VStack>
 
         <Text fontSize="$md" fontWeight="$bold" color={brand} mb="$2">
@@ -155,11 +152,9 @@ export default function UserDashboardScreen() {
           <Button size="md" variant="outline" borderColor={brand} onPress={() => navigation.navigate('NYC')}>
             <ButtonText color={brand}>{strings.kycScreen}</ButtonText>
           </Button>
-          {FEATURE_CRYPTO ? (
-          <Button size="md" variant="outline" borderColor={brand} onPress={() => navigation.navigate('Wallet')}>
+          <Button size="md" variant="outline" borderColor={brand} onPress={() => navigation.navigate('Rewards')}>
             <ButtonText color={brand}>{strings.walletScreen}</ButtonText>
           </Button>
-          ) : null}
           <Button
             size="md"
             variant="outline"

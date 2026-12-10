@@ -9,6 +9,8 @@
     <array>
       <string>applinks:www.damecodigo.com</string>
       <string>applinks:damecodigo.com</string>
+      <string>applinks:www.link4deal.com</string>
+      <string>applinks:link4deal.com</string>
     </array>
   </dict>
 </plist>

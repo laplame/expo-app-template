@@ -57,6 +57,8 @@ import {
   appendWalletLedgerEntry,
   getCachedDiscountQr,
   setCachedDiscountQr,
+  getUtilesCartCount,
+  getUserId,
 } from '../services/storage';
 import type { PreferredMall } from '../services/storage';
 import {
@@ -73,6 +75,7 @@ import { formatAddressForUi } from '../utils/addressDisplay';
 import AddressPayReceiveModal from '../components/AddressPayReceiveModal';
 import { getStoresNearUser, CDMX_CENTER } from '../data/nearbyStores';
 import { useInfluencerLink } from '../context/InfluencerLinkContext';
+import { requestGlobalGoogleWalletPass } from '../services/googleWalletApi';
 
 function getIndexTranslations(language: 'en' | 'es') {
   if (language === 'es') {
@@ -110,6 +113,7 @@ function getIndexTranslations(language: 'en' | 'es') {
       currencySymbol: 'COP',
       redeemed: 'Canjeado',
       showAtShop: 'Muestra este QR en la tienda',
+      selfValidateCta: '¿Este negocio no tiene la app de BizneAI? Valida tu canje aquí',
       close: 'Cerrar',
       discountQr: 'QR de descuento',
       showDiscountQr: 'Muestra este QR en la tienda para aplicar el descuento',
@@ -214,6 +218,7 @@ function getIndexTranslations(language: 'en' | 'es') {
     currencySymbol: '$',
     redeemed: 'Redeemed',
     showAtShop: 'Show this QR at the shop',
+    selfValidateCta: "This business doesn't have the BizneAI app? Validate your redemption here",
     close: 'Close',
     discountQr: 'Discount QR',
     showDiscountQr: 'Show this QR at the shop to apply the discount',
@@ -341,6 +346,9 @@ export default function HomeScreen() {
     storeLat?: number;
     storeLng?: number;
     radiusMeters?: number;
+    /** false cuando la promo no está ligada a una tienda BizneAI real (ver backend
+     *  isSelfValidationEligiblePromotion) — habilita el fallback "validar manualmente". */
+    hasRealShop?: boolean;
   } | null>(null);
   const [couponImagePreviewUrl, setCouponImagePreviewUrl] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState('');
@@ -399,13 +407,19 @@ export default function HomeScreen() {
   const loadPromotions = React.useCallback(() => {
     setPromosError(null);
     setPromosLoading(true);
+    // El caché solo es para mostrar algo de inmediato mientras llega la red — si la lectura de
+    // AsyncStorage tarda más que el fetch (pasa seguido), este .then() llegaba después y pisaba
+    // los datos frescos con los viejos, dejando la pantalla estancada sin promos nuevas hasta el
+    // siguiente focus. `freshLoaded` evita que el caché sobreescriba una vez que ya hay datos reales.
+    let freshLoaded = false;
     getCachedPromotions().then((cached) => {
-      if (Array.isArray(cached) && cached.length > 0) {
+      if (!freshLoaded && Array.isArray(cached) && cached.length > 0) {
         setSpecialProducts(cached as ApiPromotionDoc[]);
       }
     });
     getPromotions({ limit: 24, page: 1, status: 'active' })
       .then((res) => {
+        freshLoaded = true;
         if (res.ok) {
           const docs = res.docs ?? [];
           setSpecialProducts(docs);
@@ -430,6 +444,9 @@ export default function HomeScreen() {
     const storePt = getStoreCoordinatesFromDoc(doc);
     const gpsReq = isInStoreGpsCoupon(doc);
     const radiusM = getLocationRadiusFromDoc(doc);
+    // Mismo criterio que isSelfValidationEligiblePromotion en el backend: solo decorativo aquí
+    // (muestra u oculta el botón), el servidor vuelve a validarlo en /self-validate.
+    const hasRealShop = /^[a-f0-9]{24}$/i.test(String(doc.shopId || ''));
     return {
       id: doc._id,
       name: doc.title || doc.productName || '',
@@ -442,6 +459,7 @@ export default function HomeScreen() {
       storeLat: storePt?.lat,
       storeLng: storePt?.lng,
       radiusMeters: radiusM,
+      hasRealShop,
     };
   }, []);
 
@@ -452,15 +470,21 @@ export default function HomeScreen() {
       return;
     }
 
+    const goToGeocaching = () => (navigation as any).navigate('PromotionsMap', { focusPromotionId: doc._id });
+
+    // Para un cupón con GPS, "no se pudo confirmar que estás en rango" (sin coordenadas de
+    // tienda, permiso denegado, o falla al leer ubicación) debe tratarse igual que "no estás en
+    // rango": al mapa de geocaching, nunca abrir el modal del cupón directamente — abrirlo ahí
+    // solo muestra un error genérico sin ayudar al usuario a acercarse al punto.
     if (product.storeLat == null || product.storeLng == null) {
-      setRedeemedProduct(product);
+      goToGeocaching();
       return;
     }
 
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        setRedeemedProduct(product);
+        goToGeocaching();
         return;
       }
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
@@ -473,11 +497,11 @@ export default function HomeScreen() {
         return;
       }
     } catch {
-      setRedeemedProduct(product);
+      goToGeocaching();
       return;
     }
 
-    (navigation as any).navigate('PromotionsMap', { focusPromotionId: doc._id });
+    goToGeocaching();
   }, [buildRedeemedProductFromDoc, navigation]);
 
   React.useEffect(() => {
@@ -525,6 +549,29 @@ export default function HomeScreen() {
   React.useEffect(() => {
     getCoffeePunches().then(setCoffeePunchesState);
   }, []);
+
+  const [hasAccount, setHasAccount] = useState(false);
+  React.useEffect(() => {
+    getUserId().then((id) => setHasAccount(Boolean(id)));
+  }, []);
+
+  const [addingToGoogleWallet, setAddingToGoogleWallet] = useState(false);
+  /** Tarjeta GLOBAL de DameCodigo (válida en cualquier comercio afiliado, no solo este café):
+   *  usa el mismo deviceId estable que ya identifica al usuario en el QR interno. No requiere
+   *  sesión, a diferencia de la antigua tarjeta por café. */
+  const handleAddToGoogleWallet = React.useCallback(async () => {
+    if (!deviceId) return;
+    setAddingToGoogleWallet(true);
+    const res = await requestGlobalGoogleWalletPass({ deviceId, userName: userName ?? undefined });
+    setAddingToGoogleWallet(false);
+    if (res.ok && res.saveUrl) {
+      Linking.openURL(res.saveUrl).catch(() => {});
+      return;
+    }
+    const message =
+      language === 'es' ? 'No se pudo guardar la tarjeta en este momento.' : 'Could not save the card right now.';
+    Alert.alert(message);
+  }, [deviceId, userName, language]);
 
   React.useEffect(() => {
     if (!deviceId || !preferredMall?.id) return;
@@ -912,7 +959,15 @@ export default function HomeScreen() {
     return t.greetingEvening;                   // "Good Evening" / "Buenas noches"
   }, [t.greetingMorning, t.greetingAfternoon, t.greetingEvening]);
 
-  const hasActiveOrder = true;
+  // Antes hardcodeado a `true` (el banner se mostraba siempre, sin importar nada). Ahora refleja
+  // si hay productos reales en el carrito de Útiles Online (Tiendas → Papelería y Herramientas).
+  const [utilesCartCount, setUtilesCartCount] = useState(0);
+  useFocusEffect(
+    useCallback(() => {
+      void getUtilesCartCount().then(setUtilesCartCount);
+    }, [])
+  );
+  const hasActiveOrder = utilesCartCount > 0;
 
   const formatDateTimeInternational = (d: Date) => {
     const y = d.getFullYear();
@@ -1428,6 +1483,21 @@ export default function HomeScreen() {
                   <Box bg="$backgroundLight50" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200" mb="$3">
                     <QRCode value={secureRedeemCode} size={240} color={brand} backgroundColor="white" />
                   </Box>
+                  {redeemedProduct.gpsGate && redeemedProduct.hasRealShop === false ? (
+                    <Pressable
+                      mb="$3"
+                      onPress={() => {
+                        const qrValue = secureRedeemCode;
+                        const promotionTitle = redeemedProduct.name;
+                        closeDiscountCoupon();
+                        (navigation as any).navigate('RedemptionSelfValidation', { qrValue, promotionTitle });
+                      }}
+                    >
+                      <Text fontSize="$xs" color={brand} fontWeight="$medium" textAlign="center" textDecorationLine="underline">
+                        {t.selfValidateCta}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   {qrSecondsLeft != null && qrSecondsLeft > 0 ? (
                     <Text fontSize="$xs" color="$textLight500" mb="$2">
                       {t.validFor} {formatCountdown(qrSecondsLeft)}
@@ -1656,7 +1726,23 @@ export default function HomeScreen() {
               <Box bg="$white" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200">
                 <QRCode value={coffeeQRValue} size={200} color={brand} backgroundColor="white" />
               </Box>
-              <Button mt="$5" size="md" bg={brand} onPress={() => setShowCoffeeQRModal(false)}>
+              {deviceId && (
+                <Button
+                  mt="$4"
+                  size="md"
+                  variant="outline"
+                  borderColor={brand}
+                  isDisabled={addingToGoogleWallet}
+                  onPress={handleAddToGoogleWallet}
+                >
+                  <ButtonText color={brand}>
+                    {addingToGoogleWallet
+                      ? (language === 'es' ? 'Guardando...' : 'Saving...')
+                      : (language === 'es' ? 'Agregar tarjeta DameCodigo a Google Wallet' : 'Add DameCodigo card to Google Wallet')}
+                  </ButtonText>
+                </Button>
+              )}
+              <Button mt="$3" size="md" bg={brand} onPress={() => setShowCoffeeQRModal(false)}>
                 <ButtonText>{t.close}</ButtonText>
               </Button>
             </Box>

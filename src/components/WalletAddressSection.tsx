@@ -39,6 +39,14 @@ import { useVerificationAccess } from '../context/VerificationAccessContext';
 import { formatAddressForUi } from '../utils/addressDisplay';
 import { useBrandTheme } from '../theme/useBrandTheme';
 
+/**
+ * Pausado a propósito: generar una wallet dentro de la app (aunque sea no-custodial, ver
+ * docs/NON_CUSTODIAL_POSITION.md) complica la postura de "no somos wallet, solo vinculamos
+ * direcciones propias del usuario" frente a Apple/Google hasta tener el respaldo legal
+ * correspondiente. Reactivar solo junto con ese respaldo.
+ */
+const FEATURE_POLYGON_WALLET_GENERATION = false;
+
 function shortenAddress(addr: string): string {
   if (!addr || addr.length < 12) return addr;
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
@@ -126,17 +134,19 @@ function WalletEvmImportBlock({
           {pasteImporting ? t.pasteReading : t.importClipboard}
         </ButtonText>
       </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        borderColor={brand}
-        onPress={onGenerateLink4Deal}
-        isDisabled={generating || pasteImporting}
-      >
-        <ButtonText color={brand}>
-          {generating ? t.generating : t.generateLink4Deal}
-        </ButtonText>
-      </Button>
+      {FEATURE_POLYGON_WALLET_GENERATION ? (
+        <Button
+          size="sm"
+          variant="outline"
+          borderColor={brand}
+          onPress={onGenerateLink4Deal}
+          isDisabled={generating || pasteImporting}
+        >
+          <ButtonText color={brand}>
+            {generating ? t.generating : t.generateLink4Deal}
+          </ButtonText>
+        </Button>
+      ) : null}
     </VStack>
   );
 }
@@ -187,6 +197,7 @@ function WalletAddressSectionManualOnly({
   }, [t, language, loadAddresses]);
 
   const runGeneratePolygonWallet = useCallback(async () => {
+    if (!FEATURE_POLYGON_WALLET_GENERATION) return;
     setGenerating(true);
     try {
       await createLink4DealPolygonWallet();
@@ -441,6 +452,7 @@ function WalletAddressSectionWithMetaMask({
   }, [t, language, loadAddresses]);
 
   const runGeneratePolygonWallet = useCallback(async () => {
+    if (!FEATURE_POLYGON_WALLET_GENERATION) return;
     setGenerating(true);
     try {
       await createLink4DealPolygonWallet();

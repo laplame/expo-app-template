@@ -4,6 +4,7 @@
   "main": "index.ts",
   "scripts": {
     "postinstall": "patch-package",
+    "eas-build-pre-install": "node scripts/apply-distribution.js",
     "version:bump": "node scripts/bump-version.js",
     "version:bump:patch": "node scripts/bump-version.js patch",
     "version:bump:minor": "node scripts/bump-version.js minor",
@@ -24,7 +25,8 @@
     "apk:flavors": "bash build-apk.sh consumer web && bash build-apk.sh influencer web",
     "apk:play": "bash build-apk.sh consumer play",
     "aab:play": "bash build-apk.sh consumer play aab",
-    "verify:auth-roles": "node scripts/verify-auth-roles.mjs"
+    "verify:auth-roles": "node scripts/verify-auth-roles.mjs",
+    "lint": "expo lint"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
@@ -45,6 +47,7 @@
     "ethers": "^6.16.0",
     "expo": "^57.0.9",
     "expo-application": "~57.0.2",
+    "expo-auth-session": "~57.0.17",
     "expo-camera": "~57.0.3",
     "expo-clipboard": "~57.0.1",
     "expo-crypto": "~57.0.1",
@@ -58,6 +61,7 @@
     "expo-splash-screen": "~57.0.6",
     "expo-status-bar": "~57.0.1",
     "expo-web-browser": "~57.0.2",
+    "firebase": "^13.3.0",
     "nostr-tools": "^2.23.3",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -78,6 +82,8 @@
   "devDependencies": {
     "@types/react": "~19.2.4",
     "babel-preset-expo": "~57.0.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~57.0.2",
     "patch-package": "^8.0.1",
     "react-refresh": "^0.18.0",
     "typescript": "~6.0.3"

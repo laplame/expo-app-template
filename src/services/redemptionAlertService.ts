@@ -107,6 +107,45 @@ export async function presentNewPromotionAlert(input: {
   }
 }
 
+/**
+ * Recordatorio para un cupón con plazo (issueMode 'timed', ver RequestPromoCodeScreen) —
+ * "no lo pierdas", 1 día antes de que venza. Si la ventana es más corta que 1 día, se agenda
+ * para dentro de 1 minuto en vez de una fecha ya pasada.
+ */
+export async function scheduleCouponExpiryReminder(input: {
+  language: 'es' | 'en';
+  title: string;
+  expiresAt: Date;
+}): Promise<void> {
+  const es = input.language === 'es';
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  const reminderAt = new Date(input.expiresAt.getTime() - oneDayMs);
+  const fireAt = reminderAt.getTime() > Date.now() ? reminderAt : new Date(Date.now() + 60 * 1000);
+
+  try {
+    configureOnce();
+    await ensureAndroidChannel();
+    const Notifications = notifications();
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: es ? 'Tu cupón está por vencer' : 'Your coupon is about to expire',
+        body: es
+          ? `${input.title}: no lo pierdas, cánjealo antes de que venza.`
+          : `${input.title}: don't lose it, redeem it before it expires.`,
+        sound: 'default',
+        data: { kind: 'coupon-expiry' },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: fireAt,
+        channelId: Platform.OS === 'android' ? CHANNEL_ID : undefined,
+      },
+    });
+  } catch {
+    // Sin módulo nativo (APK anterior) no se puede agendar.
+  }
+}
+
 export async function presentRedemptionAlert(input: {
   language: 'es' | 'en';
   displayName: string;

@@ -1,6 +1,8 @@
 /**
  * Alta de retos de geocaching (promoción con GPS) y rutas Experience Seeker.
- * Solo con perfil de influencer vinculado. Las rutas nacen en borrador.
+ * Solo con perfil de influencer vinculado. Ambos se publican de inmediato (igual que una
+ * promoción in situ de calle): no hay shopId/merchantId real de BizneAI en este formulario, así
+ * que no existe ningún mecanismo que pudiera "activarlos" después si quedaran en borrador.
  */
 import React, { useCallback, useState } from 'react';
 import {
@@ -85,8 +87,8 @@ export default function ChallengesUploadScreen() {
         go: 'Influencers y votar',
         drop: 'Reto GPS',
         route: 'Ruta',
-        dropHint: 'Un punto en el mapa. Queda en borrador hasta que la tienda lo active y aparece en Geocaching.',
-        routeHint: 'Mínimo dos paradas. Se guarda en borrador. Se publica cuando cada comercio acepta su parada.',
+        dropHint: 'Un punto en el mapa. Se publica de inmediato y aparece en Geocaching de promociones.',
+        routeHint: 'Mínimo dos paradas. Se publica de inmediato y aparece en Geocaching de promociones → Experiencias.',
         name: 'Título',
         clue: 'Pista',
         place: 'Lugar',
@@ -114,8 +116,8 @@ export default function ChallengesUploadScreen() {
         go: 'Influencers & Vote',
         drop: 'GPS challenge',
         route: 'Route',
-        dropHint: 'A map point. It stays a draft until the shop activates it, then it shows up in Geocaching.',
-        routeHint: 'At least two stops. Saved as a draft. It goes public after each shop accepts its stop.',
+        dropHint: 'A map point. Goes live immediately and shows up in Promotions geocaching.',
+        routeHint: 'At least two stops. Goes live immediately and shows up in Promotions geocaching → Experiences.',
         name: 'Title',
         clue: 'Hint',
         place: 'Place',
@@ -197,7 +199,10 @@ export default function ChallengesUploadScreen() {
       redemptionType: 'in_store_qr',
       fulfillmentType: 'physical_store',
       promotionKind: 'with_deal',
-      status: 'draft',
+      // Se publica de inmediato, igual que una promoción in situ de calle: no hay shopId real de
+      // BizneAI aquí (storeName es texto libre), así que nada podría jamás activarlo si quedara en
+      // draft — se quedaba varado para siempre.
+      status: 'active',
       redirectInsteadOfQr: false,
       submittedByUserId: linked.influencerId,
       source: 'geocaching',
@@ -208,7 +213,7 @@ export default function ChallengesUploadScreen() {
       Alert.alert(copy.title, result.error || (es ? 'No se pudo guardar.' : 'Could not save.'));
       return;
     }
-    Alert.alert(copy.title, es ? 'Reto guardado en borrador.' : 'Challenge saved as a draft.');
+    Alert.alert(copy.title, es ? 'Reto publicado. Ya aparece en Geocaching de promociones.' : 'Challenge published. It now shows up in Promotions geocaching.');
     setTitle('');
     setHint('');
     setStoreName('');
@@ -253,7 +258,7 @@ export default function ChallengesUploadScreen() {
       Alert.alert(copy.title, result.error || (es ? 'No se pudo guardar la ruta.' : 'Could not save the route.'));
       return;
     }
-    Alert.alert(copy.title, es ? 'Ruta guardada en borrador.' : 'Route saved as a draft.');
+    Alert.alert(copy.title, es ? 'Ruta publicada. Ya aparece en Geocaching de promociones → Experiencias.' : 'Route published. It now shows up in Promotions geocaching → Experiences.');
     setRouteTitle('');
     setRouteDescription('');
     setStops([emptyStop(), emptyStop()]);

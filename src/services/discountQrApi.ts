@@ -238,9 +238,73 @@ export async function redeemDiscountQrToken(
   }
 }
 
+export interface SelfValidateCouponRequest {
+  qrValue: string;
+  /** Fase 1: solo GPS. El backend rechaza cualquier otro valor por ahora. */
+  evidenceType: 'gps_checkin';
+  latitude: number;
+  longitude: number;
+}
+
+export interface SelfValidateCouponResponse {
+  ok: boolean;
+  errorCode?: string;
+  message?: string;
+  tokenId?: string;
+  status?: 'approved' | 'pending' | 'rejected';
+  evidenceType?: 'gps_checkin' | 'ticket_photo' | 'purchase_photo';
+  distanceMeters?: number;
+  radiusMeters?: number;
+  rewardTokens?: number;
+  tokenSymbol?: string;
+}
+
+/**
+ * POST /api/discount-qr/self-validate — fallback para negocios SIN app de BizneAI: el cliente
+ * prueba su canje (por ahora solo check-in GPS; ticket/foto de compra quedan para una fase 2 con
+ * revisión manual). El servidor recalcula la distancia contra la tienda — nunca confía en que el
+ * cliente diga "estoy en rango".
+ */
+export async function selfValidateDiscountQrToken(
+  payload: SelfValidateCouponRequest
+): Promise<SelfValidateCouponResponse> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/discount-qr/self-validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await parseJsonSafe(res);
+    if (!res.ok) {
+      return {
+        ok: false,
+        errorCode: json?.errorCode,
+        message: json?.message ?? `HTTP ${res.status}`,
+        distanceMeters: json?.distanceMeters,
+        radiusMeters: json?.radiusMeters,
+      };
+    }
+    return {
+      ok: !!json?.ok,
+      tokenId: json?.tokenId,
+      status: json?.status,
+      evidenceType: json?.evidenceType,
+      distanceMeters: json?.distanceMeters,
+      rewardTokens: json?.rewardTokens,
+      tokenSymbol: json?.tokenSymbol,
+    };
+  } catch (e: any) {
+    return { ok: false, message: `${e?.message ?? 'Network error'} (${API_BASE_URL})` };
+  }
+}
+
 export interface IssueDiscountQrByCodeRequest {
   deviceId: string;
   walletAddress?: string;
+  /** Texto leído del QR de la captura (URL del perfil); se guarda en la solicitud. */
+  sourceQrText?: string;
+  /** Datos de la publicación extraídos de la captura; se guardan en la solicitud (no la imagen). */
+  socialPost?: Record<string, unknown>;
   deviceType?: {
     os: string;
     form: string;
@@ -256,6 +320,10 @@ export interface IssueDiscountQrByCodeResponse {
   message?: string;
   noQr?: boolean;
   redirectToUrl?: string;
+  /** 'timed' cuando la promo tiene redemptionWindowDays > 0 — el QR dura días, no minutos. */
+  issueMode?: 'qr' | 'redirect' | 'timed';
+  /** ISO — cuándo vence el cupón emitido (siempre viene; en 'qr' normal son unos minutos). */
+  expiresAt?: string;
   data?: Record<string, unknown>;
 }
 
@@ -289,6 +357,8 @@ export async function issueDiscountQrByShortCode(
       message: typeof json?.message === 'string' ? json.message : undefined,
       noQr: !!json?.noQr,
       redirectToUrl: typeof json?.redirectToUrl === 'string' ? json.redirectToUrl : undefined,
+      issueMode: json?.issueMode === 'timed' || json?.issueMode === 'redirect' ? json.issueMode : 'qr',
+      expiresAt: typeof json?.expiresAt === 'string' ? json.expiresAt : undefined,
       data: json,
     };
   } catch (e: unknown) {
@@ -413,5 +483,69 @@ export async function getRecentRedemptions(params: {
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : 'Network error';
     return { ok: false, error: msg };
+  }
+}
+
+export interface PromoCatalogEntry {
+  shortCode: string;
+  label: string | null;
+  canIssueCoupon: boolean;
+  issueMode: 'qr' | 'redirect' | 'blocked' | 'geocaching' | 'timed';
+  /** true si totalQuantity está definido y ya se emitieron todos los cupones. */
+  soldOut?: boolean;
+  promotion: {
+    id: string;
+    title: string | null;
+    brand: string | null;
+    discountPercentage?: number;
+    discountPercentageSuggested?: number | null;
+    validUntil: string | null;
+    /** Solo relevante cuando issueMode === 'timed'. */
+    redemptionWindowDays?: number;
+    totalQuantity?: number | null;
+    /** null = sin límite de cupones. */
+    remainingQuantity?: number | null;
+    soldOut?: boolean;
+    /** Solo viene si la promo está ligada a una tienda BizneAI real (ya activada por esa tienda). */
+    shopId?: string | null;
+    storeName?: string | null;
+    storeLatitude?: number | null;
+    storeLongitude?: number | null;
+  } | null;
+}
+
+export interface PromoCatalogResponse {
+  ok: boolean;
+  message?: string;
+  influencer?: { id: string; name: string | null; username: string | null; avatar: string | null };
+  entries: PromoCatalogEntry[];
+  /** 'promo_short_code' = el código escrito apunta a UNA promo específica; 'profile_short_code' = código genérico del influencer (todas sus promos). */
+  resolvedVia?: 'promo_short_code' | 'profile_short_code';
+  lookupCode?: string;
+}
+
+/** GET /api/discount-qr/codes/:code/promotions — campañas con código corto de un influencer (por cualquiera de sus códigos). */
+export async function getPromoCatalogByCode(code: string): Promise<PromoCatalogResponse> {
+  const clean = code.trim().replace(/^#/, '');
+  if (!clean) return { ok: false, message: 'Código vacío', entries: [] };
+  try {
+    const res = await fetch(`${API_BASE_URL}/discount-qr/codes/${encodeURIComponent(clean)}/promotions`, {
+      headers: { Accept: 'application/json' },
+    });
+    const json = await parseJsonSafe(res);
+    if (!res.ok || json?.ok === false) {
+      return { ok: false, message: json?.message ?? `HTTP ${res.status}`, entries: [] };
+    }
+    return {
+      ok: true,
+      influencer: json?.influencer,
+      entries: Array.isArray(json?.entries) ? json.entries : [],
+      resolvedVia: json?.resolvedVia === 'promo_short_code' || json?.resolvedVia === 'profile_short_code'
+        ? json.resolvedVia
+        : undefined,
+      lookupCode: typeof json?.lookupCode === 'string' ? json.lookupCode : undefined,
+    };
+  } catch (e: unknown) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Network error', entries: [] };
   }
 }

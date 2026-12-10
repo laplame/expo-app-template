@@ -32,7 +32,8 @@
         "EXPO_PUBLIC_SITE_URL": "https://www.damecodigo.com",
         "EXPO_PUBLIC_APP_ENV": "production",
         "EXPO_PUBLIC_AUTH_DEV_MODE": "false",
-        "EXPO_PUBLIC_USE_RN_FETCH": "1"
+        "EXPO_PUBLIC_USE_RN_FETCH": "1",
+        "DAMECODIGO_DISTRIBUTION": "play"
       },
       "android": {
         "buildType": "apk",
@@ -42,7 +43,8 @@
     "production-apk": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_USE_RN_FETCH": "1"
+        "EXPO_PUBLIC_USE_RN_FETCH": "1",
+        "DAMECODIGO_DISTRIBUTION": "play"
       },
       "android": {
         "buildType": "apk",

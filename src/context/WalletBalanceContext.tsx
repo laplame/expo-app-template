@@ -10,6 +10,8 @@ import {
   setWelcomeBonusGranted,
   getThreeFieldsBonusGranted,
   setThreeFieldsBonusGranted,
+  getInfluencerLinkBonusGranted,
+  setInfluencerLinkBonusGranted,
   appendWalletLedgerEntry,
   getRemoteLuxaeBalanceCache,
   setRemoteLuxaeBalanceCache,
@@ -28,6 +30,8 @@ const LUXAE_PRICE_USD = 1;
 /** Mínimo de puntos para un retiro. */
 export const MIN_WITHDRAW_POINTS = 2000;
 const WELCOME_BONUS_LUXAE = 25;
+/** Puntos al pegar la URL del perfil de influencer, una sola vez. */
+const INFLUENCER_LINK_BONUS = 5;
 
 /** Billetera empieza en 0; solo saldo token (storage) y MetaMask al conectar suman al total. */
 const MOCK_BALANCES = {
@@ -83,6 +87,8 @@ interface WalletBalanceContextData {
   grantWelcomeBonus: () => Promise<boolean>;
   /** Otorga 50 unidades TOKEN_SYMBOL (50 USD) una sola vez al tener nombre, fecha nacimiento y teléfono. */
   grantThreeFieldsBonus: () => Promise<boolean>;
+  /** Una sola vez, al vincular el perfil con la URL de influencer. */
+  grantInfluencerLinkBonus: () => Promise<boolean>;
   /** Suma saldo TOKEN_SYMBOL (ej. 10 por subir promoción). Se refleja en Home y Wallet. */
   addLuxaeBalance: (
     amount: number,
@@ -97,8 +103,11 @@ interface WalletBalanceContextData {
   luxaeHydrated: boolean;
   /** Relee AsyncStorage y actualiza estado (encadenado con mutaciones para idempotencia). */
   refreshLuxaeBalance: () => Promise<number>;
-  /** Consulta el saldo nominal confirmado por servidor (canjes de cupón) y lo suma a `luxaeBalance`. */
-  refreshRemoteLuxaeBalance: () => Promise<number>;
+  /**
+   * Consulta el saldo nominal confirmado por servidor (canjes de cupón) y lo suma a `luxaeBalance`.
+   * En Play no corre solo: Recompensas lo pide con `syncOnPlay` para mostrar puntos sin abrir la wallet.
+   */
+  refreshRemoteLuxaeBalance: (opts?: { syncOnPlay?: boolean }) => Promise<number>;
   /**
    * Retira puntos si el saldo alcanza el mínimo (2,000).
    * Descuenta primero el saldo local y, si hace falta, deja un ajuste local sobre el saldo remoto.
@@ -168,9 +177,9 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   const remoteRefreshSeqRef = useRef(0);
   const latestRemoteRef = useRef(0);
   const remoteNetworkAppliedRef = useRef(false);
-  const refreshRemoteLuxaeBalance = useCallback(async (): Promise<number> => {
-    // Build de Play: no consulta el saldo LUXAE remoto (sin funciones cripto en el front).
-    if (!FEATURE_CRYPTO) return latestRemoteRef.current;
+  const refreshRemoteLuxaeBalance = useCallback(async (opts?: { syncOnPlay?: boolean }): Promise<number> => {
+    // Build de Play: no consulta el saldo remoto salvo que la pantalla de puntos lo pida.
+    if (!FEATURE_CRYPTO && !opts?.syncOnPlay) return latestRemoteRef.current;
     const seq = ++remoteRefreshSeqRef.current;
     const deviceId = await getOrCreateDeviceId();
     const res = await fetchRemoteWalletBalance(deviceId).catch(() => null);
@@ -273,6 +282,25 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
         amountLuxae: 50,
         titleEs: 'Bono perfil (nombre, fecha, teléfono)',
         titleEn: 'Profile bonus (name, birth date, phone)',
+      });
+      return true;
+    });
+  }, [runLuxaeExclusive]);
+
+  const grantInfluencerLinkBonus = useCallback(async (): Promise<boolean> => {
+    return runLuxaeExclusive(async () => {
+      const already = await getInfluencerLinkBonusGranted();
+      if (already) return false;
+      const current = await getLuxaeBalance();
+      const next = current + INFLUENCER_LINK_BONUS;
+      await setLuxaeBalance(next);
+      await setInfluencerLinkBonusGranted(true);
+      setLuxaeBalanceState(next);
+      await appendWalletLedgerEntry({
+        kind: 'income',
+        amountLuxae: INFLUENCER_LINK_BONUS,
+        titleEs: 'Recompensa por vincular tu perfil de influencer',
+        titleEn: 'Reward for linking your influencer profile',
       });
       return true;
     });
@@ -387,6 +415,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       luxaeBalance: combinedLuxaeBalance,
       grantWelcomeBonus,
       grantThreeFieldsBonus,
+      grantInfluencerLinkBonus,
       addLuxaeBalance,
       subtractLuxaeBalance,
       luxaeHydrated,
@@ -404,6 +433,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     withdrawalOffset,
     grantWelcomeBonus,
     grantThreeFieldsBonus,
+    grantInfluencerLinkBonus,
     addLuxaeBalance,
     subtractLuxaeBalance,
     luxaeHydrated,
@@ -441,6 +471,7 @@ export function useWalletBalance(): WalletBalanceContextValue {
       luxaeBalance: 0,
       grantWelcomeBonus: async () => false,
       grantThreeFieldsBonus: async () => false,
+      grantInfluencerLinkBonus: async () => false,
       addLuxaeBalance: async () => 0,
       subtractLuxaeBalance: async () => 0,
       luxaeHydrated: true,

@@ -55,6 +55,18 @@ export const AUTH_TEST_USERS: AuthTestUser[] = [
     },
   },
   {
+    id: 'test-dealhunter-001',
+    email: 'test.dealhunter@damecodigo.dev',
+    password: 'TestHunter2026!',
+    displayName: 'Deal Hunter Demo',
+    primaryRole: 'deal_hunter',
+    profileTypes: ['deal_hunter'],
+    notes: {
+      es: 'Cazador de ofertas: publica/reporta deals que encuentra, panel con su historial.',
+      en: 'Deal hunter: publishes/reports deals they find, dashboard with their history.',
+    },
+  },
+  {
     id: 'test-superuser-001',
     email: 'test.superuser@damecodigo.dev',
     password: 'TestSuper2026!',

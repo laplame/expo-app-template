@@ -3,8 +3,8 @@
  */
 import type { AuthUser } from '../services/authApi';
 
-/** Rol principal de producto (tres tipos + superuser como capa admin). */
-export type AppPrimaryRole = 'user' | 'influencer' | 'business';
+/** Rol principal de producto (cuatro tipos + superuser como capa admin). */
+export type AppPrimaryRole = 'user' | 'influencer' | 'business' | 'deal_hunter';
 
 export type AppEffectiveRole = AppPrimaryRole | 'superuser';
 
@@ -20,6 +20,7 @@ export type AuthPermission =
   | 'promotions_map'
   | 'admin_crm'
   | 'admin_moderation'
+  | 'deal_hunter_dashboard'
   | 'settings';
 
 const ROLE_PERMISSIONS: Record<AppEffectiveRole, ReadonlySet<AuthPermission>> = {
@@ -49,6 +50,16 @@ const ROLE_PERMISSIONS: Record<AppEffectiveRole, ReadonlySet<AuthPermission>> = 
     'promotions_map',
     'settings',
   ]),
+  deal_hunter: new Set([
+    'home',
+    'wallet',
+    'kyc',
+    'upload_promotions',
+    'deal_hunter_dashboard',
+    'influencers_feed',
+    'promotions_map',
+    'settings',
+  ]),
   superuser: new Set([
     'home',
     'wallet',
@@ -61,6 +72,7 @@ const ROLE_PERMISSIONS: Record<AppEffectiveRole, ReadonlySet<AuthPermission>> = 
     'promotions_map',
     'admin_crm',
     'admin_moderation',
+    'deal_hunter_dashboard',
     'settings',
   ]),
 };
@@ -76,6 +88,8 @@ const SUPERUSER_MARKERS = new Set([
 const BUSINESS_MARKERS = new Set(['business', 'merchant', 'brand', 'store', 'negocio']);
 
 const INFLUENCER_MARKERS = new Set(['influencer', 'creator', 'creador']);
+
+const DEAL_HUNTER_MARKERS = new Set(['deal_hunter', 'dealhunter', 'hunter', 'cazador', 'cazador_de_ofertas']);
 
 function normalizeToken(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -101,10 +115,21 @@ export function resolvePrimaryRole(user: AuthUser | null | undefined): AppPrimar
   const role = normalizeToken(user.primaryRole);
   if (BUSINESS_MARKERS.has(role)) return 'business';
   if (INFLUENCER_MARKERS.has(role)) return 'influencer';
+  if (DEAL_HUNTER_MARKERS.has(role)) return 'deal_hunter';
   const types = collectProfileTypes(user);
   if (types.some((t) => BUSINESS_MARKERS.has(t))) return 'business';
   if (types.some((t) => INFLUENCER_MARKERS.has(t))) return 'influencer';
+  if (types.some((t) => DEAL_HUNTER_MARKERS.has(t))) return 'deal_hunter';
   return 'user';
+}
+
+/** Un usuario puede ser 'user' de primaryRole y aun así tener el perfil deal_hunter activo
+ * (self-service, ver activateDealHunterProfile en services/usersApi). A diferencia de
+ * resolvePrimaryRole, esto no decide el rol "principal" — solo si el perfil está activo. */
+export function hasDealHunterProfile(user: AuthUser | null | undefined): boolean {
+  if (!user) return false;
+  if (DEAL_HUNTER_MARKERS.has(normalizeToken(user.primaryRole))) return true;
+  return collectProfileTypes(user).some((t) => DEAL_HUNTER_MARKERS.has(t));
 }
 
 export function resolveEffectiveRole(user: AuthUser | null | undefined): AppEffectiveRole {
@@ -135,6 +160,7 @@ export function getRoleLabel(role: AppEffectiveRole, language: 'es' | 'en'): str
     user: { es: 'Usuario', en: 'User' },
     influencer: { es: 'Influencer', en: 'Influencer' },
     business: { es: 'Negocio', en: 'Business' },
+    deal_hunter: { es: 'Cazador de ofertas', en: 'Deal hunter' },
     superuser: { es: 'Superusuario', en: 'Superuser' },
   };
   return labels[role][language];
@@ -146,6 +172,8 @@ export function getDefaultDashboardRoute(role: AppEffectiveRole): keyof import('
       return 'InfluencerDashboard';
     case 'business':
       return 'BusinessDashboard';
+    case 'deal_hunter':
+      return 'DealHunterDashboard';
     case 'superuser':
       return 'SuperuserDashboard';
     default:
