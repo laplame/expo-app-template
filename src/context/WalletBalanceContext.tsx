@@ -20,8 +20,11 @@ import {
 } from '../services/storage';
 import type { WalletLedgerKind } from '../services/storage';
 import { fetchRemoteWalletBalance } from '../services/walletBalanceApi';
+import { reportTrackedWalletBalance } from '../services/userIdentityApi';
+import { restoreGoogleAccountBalance } from '../services/persistWalletAfterGoogleSignup';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import { FEATURE_CRYPTO } from '../features';
+import { useAuth } from './AuthContext';
 
 const USD_TO_MXN = 17;
 
@@ -54,6 +57,13 @@ const MOCK_PRICES_USD: CoinPrices = {
   tether: { usd: 1 },
   luxae: { usd: LUXAE_PRICE_USD },
 };
+
+/** Deja en la cuenta de Google el saldo que el usuario ve (local + remoto − retiros). */
+async function trackVisibleBalance(local: number): Promise<void> {
+  const remote = await getRemoteLuxaeBalanceCache();
+  const offset = await getPointsWithdrawalOffset();
+  await reportTrackedWalletBalance(Math.max(0, local + remote - offset));
+}
 
 function formatMoney(value: number, currency: 'USD' | 'MXN'): string {
   const locale = currency === 'MXN' ? 'es-MX' : 'en-US';
@@ -126,6 +136,7 @@ export interface WalletBalanceContextValue extends WalletBalanceContextData {
 const WalletBalanceContext = createContext<WalletBalanceContextData | null>(null);
 
 export function WalletBalanceProvider({ children }: { children: React.ReactNode }) {
+  const { status: authStatus, user: authUser } = useAuth();
   const [prices, setPrices] = useState<CoinPrices | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +188,34 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   const remoteRefreshSeqRef = useRef(0);
   const latestRemoteRef = useRef(0);
   const remoteNetworkAppliedRef = useRef(false);
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || authUser?.googleLinked !== true) return;
+    let cancelled = false;
+    restoreGoogleAccountBalance()
+      .then(() => {
+        if (cancelled) return;
+        return runLuxaeExclusive(async () => {
+          const [local, remote, offset] = await Promise.all([
+            getLuxaeBalance(),
+            getRemoteLuxaeBalanceCache(),
+            getPointsWithdrawalOffset(),
+          ]);
+          if (!cancelled) {
+            setLuxaeBalanceState(local);
+            setRemoteLuxaeBalanceState(remote);
+            latestRemoteRef.current = remote;
+            setWithdrawalOffsetState(offset);
+          }
+          return local;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, authUser?.id, authUser?.googleLinked, runLuxaeExclusive]);
+
   const refreshRemoteLuxaeBalance = useCallback(async (opts?: { syncOnPlay?: boolean }): Promise<number> => {
     // Build de Play: no consulta el saldo remoto salvo que la pantalla de puntos lo pida.
     if (!FEATURE_CRYPTO && !opts?.syncOnPlay) return latestRemoteRef.current;
@@ -191,6 +230,10 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       latestRemoteRef.current = res.balance;
       setRemoteLuxaeBalanceState(res.balance);
       await setRemoteLuxaeBalanceCache(res.balance);
+      await reportTrackedWalletBalance();
+      const [local, offset] = await Promise.all([getLuxaeBalance(), getPointsWithdrawalOffset()]);
+      setLuxaeBalanceState(local);
+      setWithdrawalOffsetState(offset);
       return res.balance;
     }
     // Sin red o error del servidor: se conserva el último saldo remoto conocido (no se pone a 0).
@@ -258,6 +301,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       await setLuxaeBalance(next);
       await setWelcomeBonusGranted(true);
       setLuxaeBalanceState(next);
+      void trackVisibleBalance(next);
       await appendWalletLedgerEntry({
         kind: 'income',
         amountLuxae: WELCOME_BONUS_LUXAE,
@@ -277,6 +321,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       await setLuxaeBalance(next);
       await setThreeFieldsBonusGranted(true);
       setLuxaeBalanceState(next);
+      void trackVisibleBalance(next);
       await appendWalletLedgerEntry({
         kind: 'income',
         amountLuxae: 50,
@@ -296,6 +341,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       await setLuxaeBalance(next);
       await setInfluencerLinkBonusGranted(true);
       setLuxaeBalanceState(next);
+      void trackVisibleBalance(next);
       await appendWalletLedgerEntry({
         kind: 'income',
         amountLuxae: INFLUENCER_LINK_BONUS,
@@ -316,6 +362,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
         const next = Math.max(0, current + amount);
         await setLuxaeBalance(next);
         setLuxaeBalanceState(next);
+        void trackVisibleBalance(next);
         if (amount !== 0) {
           const credit = amount > 0;
           await appendWalletLedgerEntry({
@@ -352,6 +399,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
         const next = Math.max(0, current - amount);
         await setLuxaeBalance(next);
         setLuxaeBalanceState(next);
+        void trackVisibleBalance(next);
         await appendWalletLedgerEntry({
           kind: ledger.kind,
           amountLuxae: -amount,
@@ -386,6 +434,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
           await setPointsWithdrawalOffset(nextOffset);
           setWithdrawalOffsetState(nextOffset);
         }
+        void trackVisibleBalance(nextLocal);
         await appendWalletLedgerEntry({
           kind: 'payment',
           amountLuxae: -rounded,

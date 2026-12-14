@@ -54,10 +54,19 @@ GENERATED="$ROOT/src/appFlavor.generated.ts"
 PREV_GENERATED="$(cat "$GENERATED")"
 DIST_GENERATED="$ROOT/src/distribution.generated.ts"
 PREV_DIST_GENERATED="$(cat "$DIST_GENERATED")"
+DIST_MARKER="$ROOT/android/.distribution"
+if [ -f "$DIST_MARKER" ]; then
+  PREV_DIST_MARKER="$(cat "$DIST_MARKER")"
+else
+  PREV_DIST_MARKER="web"
+fi
 
 restore_flavor_file() {
   printf '%s\n' "$PREV_GENERATED" > "$GENERATED"
   printf '%s\n' "$PREV_DIST_GENERATED" > "$DIST_GENERATED"
+  # Se deja el valor anterior (o web). Borrarlo haría que el cache de autolinking
+  # se quedara con el hash de play: el archivo ausente no se compara.
+  printf '%s\n' "$PREV_DIST_MARKER" > "$DIST_MARKER"
 }
 trap restore_flavor_file EXIT
 
@@ -70,6 +79,10 @@ cat > "$DIST_GENERATED" <<EOF
 // Lo reescribe build-apk.sh al compilar. En desarrollo y en el build web queda en 'web'.
 export const DISTRIBUTION = '${DISTRIBUTION}' as 'web' | 'play';
 EOF
+
+# Gradle (autolinking, Metro y packaging) lee este archivo. La variable de entorno
+# no alcanza: el daemon no la hereda y el cache de autolinking no la tiene en cuenta.
+printf '%s\n' "$DISTRIBUTION" > "$DIST_MARKER"
 
 VARIANT="$(printf '%s' "$FLAVOR" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
 

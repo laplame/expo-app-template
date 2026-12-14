@@ -54,7 +54,7 @@ export default function NYCScreen() {
   const { language, setUserName } = useSettings();
   const { brand, brandBg, brandBorder } = useBrandTheme();
   const { refreshVerificationAccess } = useVerificationAccess();
-  const { status: authStatus, registerFromKyc } = useAuth();
+  const { status: authStatus, user: authUser, registerFromKyc } = useAuth();
   const { grantWelcomeBonus, grantThreeFieldsBonus } = useWalletBalance();
   const [verificationStatus, setVerificationStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [biometricError, setBiometricError] = useState<string | null>(null);
@@ -254,10 +254,8 @@ export default function NYCScreen() {
 
     if (!LocalAuthentication) {
       setVerificationStatus('success');
-      const granted = await grantWelcomeBonus();
-      if (granted) {
-        // Opcional: Alert.alert('', language === 'es' ? '¡Recibiste 25 LUXAE (25 USD)!' : 'You received 25 LUXAE (25 USD)!');
-      }
+      const kycDone = await isKycComplete();
+      if (kycDone && authUser?.googleLinked === true) await grantWelcomeBonus();
       await refreshVerificationAccess();
       (navigation as any).navigate('Home');
       return;
@@ -280,10 +278,8 @@ export default function NYCScreen() {
       if (result.success) {
         setVerificationStatus('success');
         setBiometricError(null);
-        const granted = await grantWelcomeBonus();
-        if (granted) {
-          // Opcional: Alert.alert('', language === 'es' ? '¡Recibiste 25 LUXAE (25 USD)!' : 'You received 25 LUXAE (25 USD)!');
-        }
+        const kycDone = await isKycComplete();
+        if (kycDone && authUser?.googleLinked === true) await grantWelcomeBonus();
         await refreshVerificationAccess();
         (navigation as any).navigate('Home');
       } else {

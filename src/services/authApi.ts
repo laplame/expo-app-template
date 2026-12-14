@@ -26,6 +26,8 @@ export interface AuthUser {
   primaryRole?: string;
   profileTypes?: string[];
   isSuperuser?: boolean;
+  /** true si esta cuenta se dio de alta (o se enlazó) con Google. El premio de KYC lo exige. */
+  googleLinked?: boolean;
   superuser?: boolean;
   [key: string]: unknown;
 }
@@ -49,6 +51,8 @@ export interface AuthTokensResponse {
   token?: string;
   refreshToken?: string;
   user?: AuthUser;
+  /** true solo cuando este inicio acaba de crear la cuenta (alta con Google, antes del KYC). */
+  created?: boolean;
   error?: string;
   code?: string;
 }
@@ -306,6 +310,37 @@ export async function authLogout(refreshToken?: string): Promise<{ ok: boolean; 
       return { ok: false, error: message };
     }
     return { ok: true };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: msg || 'Network error' };
+  }
+}
+
+/** URL que abre el navegador de Google. Mismo patrón que BizneAI (`/shop/auth/google/start`). */
+export function googleAuthStartUrl(appRedirect: string): string {
+  return `${AUTH_API}/google/start?app_redirect=${encodeURIComponent(appRedirect)}`;
+}
+
+/** Canjea el código de un solo uso que el callback devolvió a la app. */
+export async function authGoogleHandoff(code: string): Promise<AuthTokensResponse> {
+  try {
+    const res = await fetch(`${AUTH_API}/google/handoff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const json = await parseJson(res);
+    const { token, refreshToken, user } = extractTokens(json);
+    const message =
+      (typeof json.message === 'string' ? json.message : undefined) ??
+      (typeof json.error === 'string' ? json.error : undefined);
+    if (!res.ok) {
+      return { ok: false, error: formatHttpApiError(res.status, message ?? `HTTP ${res.status}`) };
+    }
+    if (!token) {
+      return { ok: false, error: message ?? 'El servidor no devolvió token' };
+    }
+    return { ok: true, token, refreshToken, user, created: json.created === true };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: msg || 'Network error' };

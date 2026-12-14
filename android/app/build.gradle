@@ -65,6 +65,11 @@ react {
 
 def appVersionJson = new groovy.json.JsonSlurper().parse(file("${projectRoot}/version.json"))
 
+// Lo escribe build-apk.sh / scripts/apply-distribution.js antes de Gradle.
+// libecies.so (io.metamask.ecies:1.0.1) tiene PT_LOAD a 4 KB y Play rechaza el AAB.
+def distributionFile = rootProject.file(".distribution")
+def playDistribution = distributionFile.exists() && distributionFile.getText("UTF-8").trim() == "play"
+
 /**
  * Set this to true in release builds to optimize the app using [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization).
  */
@@ -157,6 +162,13 @@ android {
         jniLibs {
             def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
             useLegacyPackaging enableLegacyPackaging.toBoolean()
+            // Red de seguridad si el cache de autolinking todavía incluye el SDK de MetaMask.
+            if (playDistribution) {
+                excludes += "**/libecies.so"
+            }
+        }
+        if (playDistribution) {
+            excludes += "**/libecies.so"
         }
     }
     androidResources {

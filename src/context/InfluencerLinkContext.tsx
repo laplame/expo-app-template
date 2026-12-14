@@ -10,6 +10,12 @@ import {
 } from '../services/storage';
 import { getInfluencerPublicSlug, getSiteOrigin, parseInfluencerProfileInput } from '../utils/influencerProfileUrl';
 import { useWalletBalance } from './WalletBalanceContext';
+import { useAuth } from './AuthContext';
+import {
+  clearInfluencerProfileOnBackend,
+  saveInfluencerProfileToBackend,
+} from '../services/userIdentityApi';
+import { restoreGoogleAccountBalance } from '../services/persistWalletAfterGoogleSignup';
 
 type LinkResult = { ok: true } | { ok: false; error: string };
 
@@ -43,8 +49,23 @@ function profileFromDoc(doc: InfluencerDoc, fallbackSlug: string): LinkedInfluen
   };
 }
 
+function trackInfluencerOnAccount(profile: LinkedInfluencerProfile | null, googleLinked: boolean) {
+  if (!googleLinked) return;
+  if (!profile) {
+    void clearInfluencerProfileOnBackend();
+    return;
+  }
+  void saveInfluencerProfileToBackend({
+    influencerId: profile.influencerId,
+    slug: profile.slug,
+    displayName: profile.displayName,
+  });
+}
+
 export function InfluencerLinkProvider({ children }: { children: React.ReactNode }) {
   const { language } = useSettings();
+  const { user } = useAuth();
+  const googleLinked = user?.googleLinked === true;
   const { grantInfluencerLinkBonus } = useWalletBalance();
   const [ready, setReady] = useState(false);
   const [linked, setLinked] = useState<LinkedInfluencerProfile | null>(null);
@@ -58,16 +79,19 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
     if (current?.influencerId !== refreshed.influencerId) return;
     await setLinkedInfluencerProfile(refreshed);
     setLinked(refreshed);
-  }, []);
+    trackInfluencerOnAccount(refreshed, googleLinked);
+  }, [googleLinked]);
 
   useEffect(() => {
     let cancelled = false;
-    loadPersistedInfluencerLink()
+    (googleLinked ? restoreGoogleAccountBalance() : Promise.resolve(false))
+      .then(() => loadPersistedInfluencerLink())
       .then(async (profile) => {
         if (cancelled) return;
         if (profile) {
           setLinked(profile);
           void grantInfluencerLinkBonus();
+          trackInfluencerOnAccount(profile, googleLinked);
         }
         setReady(true);
         if (profile?.influencerId) await syncSavedId(profile.influencerId);
@@ -85,7 +109,7 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
       cancelled = true;
       sub.remove();
     };
-  }, [syncSavedId, grantInfluencerLinkBonus]);
+  }, [syncSavedId, grantInfluencerLinkBonus, googleLinked]);
 
   const linkFromInput = useCallback(
     async (raw: string): Promise<LinkResult> => {
@@ -124,15 +148,17 @@ export function InfluencerLinkProvider({ children }: { children: React.ReactNode
       await setLinkedInfluencerProfile(profile);
       setLinked(profile);
       void grantInfluencerLinkBonus();
+      trackInfluencerOnAccount(profile, googleLinked);
       return { ok: true };
     },
-    [language, grantInfluencerLinkBonus]
+    [language, grantInfluencerLinkBonus, googleLinked]
   );
 
   const clearLink = useCallback(async () => {
     await clearLinkedInfluencerProfile();
     setLinked(null);
-  }, []);
+    trackInfluencerOnAccount(null, googleLinked);
+  }, [googleLinked]);
 
   const refreshLinked = useCallback(async () => {
     if (!linked?.influencerId) return;

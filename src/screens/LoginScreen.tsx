@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ScrollView, ActivityIndicator } from 'react-native';
 import {
   Box,
@@ -15,8 +15,6 @@ import {
   Pressable,
 } from '@gluestack-ui/themed';
 import { StatusBar } from 'expo-status-bar';
-import * as Google from 'expo-auth-session/providers/google';
-import * as WebBrowser from 'expo-web-browser';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth } from '../context/AuthContext';
@@ -24,27 +22,19 @@ import { useSettings } from '../context/SettingsContext';
 import { useBrandTheme } from '../theme/useBrandTheme';
 import { AUTH_TEST_USERS, isAuthDevModeEnabled } from '../config/authTestUsers';
 import { getRoleLabel } from '../types/authRoles';
-import { isGoogleSignInConfigured } from '../lib/firebase';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import InfluencerTokenStatsCard from '../components/InfluencerTokenStatsCard';
 
-WebBrowser.maybeCompleteAuthSession();
-
 export default function LoginScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { login, loginWithGoogleIdToken, status, error: authError } = useAuth();
-  const { language } = useSettings();
+  const { login, loginWithGoogle, status, error: authError } = useAuth();
+  const { language, userName, setUserName } = useSettings();
   const { brand } = useBrandTheme();
   const [loginValue, setLoginValue] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const googleConfigured = isGoogleSignInConfigured();
-  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
-  });
 
   const strings = useMemo(
     () =>
@@ -58,7 +48,7 @@ export default function LoginScreen() {
             required: 'Completa email y contraseña.',
             devHint: 'Modo desarrollo: usa las cuentas de prueba abajo.',
             testAccounts: 'Cuentas de prueba',
-            afterLogin: 'Tras iniciar sesión irás a tu panel según rol.',
+            afterLogin: 'Una cuenta nueva sigue al KYC. Si ya existía, entras a tu panel.',
             orDivider: 'o',
             continueWithGoogle: 'Continuar con Google',
             googleFail: 'No se pudo iniciar sesión con Google',
@@ -72,7 +62,7 @@ export default function LoginScreen() {
             required: 'Enter email and password.',
             devHint: 'Development mode: use test accounts below.',
             testAccounts: 'Test accounts',
-            afterLogin: 'After sign-in you will go to your role dashboard.',
+            afterLogin: 'A new account continues to KYC. An existing one opens your dashboard.',
             orDivider: 'or',
             continueWithGoogle: 'Continue with Google',
             googleFail: 'Could not sign in with Google',
@@ -112,43 +102,21 @@ export default function LoginScreen() {
     setLocalError(res.error ?? authError ?? 'Error');
   };
 
-  /* eslint-disable react-hooks/set-state-in-effect -- sincroniza con la respuesta externa
-     de expo-auth-session; no hay otra forma de reaccionar a `googleResponse` que no sea
-     un efecto (mismo patrón que app/Npaque). */
-  useEffect(() => {
-    const googleIdToken = googleResponse?.type === 'success' ? googleResponse.params.id_token : '';
-    if (!googleIdToken) {
-      if (googleResponse?.type === 'error') {
-        setLocalError(strings.googleFail);
-        setGoogleSubmitting(false);
-      } else if (googleResponse?.type === 'cancel' || googleResponse?.type === 'dismiss') {
-        setGoogleSubmitting(false);
-      }
-      return;
-    }
-    let active = true;
-    (async () => {
-      const res = await loginWithGoogleIdToken(googleIdToken);
-      if (!active) return;
-      setGoogleSubmitting(false);
-      if (res.ok && res.effectiveRole) {
-        goToDashboardForRole(res.effectiveRole);
-      } else {
-        setLocalError(res.error ?? strings.googleFail);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [googleResponse]);
-  /* eslint-enable react-hooks/set-state-in-effect */
-
   const handleGoogleSignIn = async () => {
     setLocalError(null);
     setGoogleSubmitting(true);
-    const result = await promptGoogleAsync();
-    if (result.type !== 'success') setGoogleSubmitting(false);
+    const res = await loginWithGoogle();
+    setGoogleSubmitting(false);
+    if (!res.ok) {
+      if (!res.cancelled) setLocalError(res.error ?? strings.googleFail);
+      return;
+    }
+    if (res.displayName && !userName?.trim()) setUserName(res.displayName);
+    if (res.created) {
+      navigation.replace('NYC');
+      return;
+    }
+    if (res.effectiveRole) goToDashboardForRole(res.effectiveRole);
   };
 
   const fillTest = (email: string, pwd: string) => {
@@ -218,28 +186,24 @@ export default function LoginScreen() {
             <ButtonText>{submitting ? '…' : strings.submit}</ButtonText>
           </Button>
 
-          {googleConfigured ? (
-            <>
-              <HStack alignItems="center" space="sm">
-                <Box flex={1} h={1} bg="$borderLight200" />
-                <Text fontSize="$xs" color="$textLight500">
-                  {strings.orDivider}
-                </Text>
-                <Box flex={1} h={1} bg="$borderLight200" />
-              </HStack>
-              <Button
-                size="lg"
-                variant="outline"
-                borderColor="$borderLight300"
-                onPress={() => void handleGoogleSignIn()}
-                isDisabled={!googleRequest || googleSubmitting}
-              >
-                <ButtonText color="$textLight800">
-                  {googleSubmitting ? '…' : strings.continueWithGoogle}
-                </ButtonText>
-              </Button>
-            </>
-          ) : null}
+          <HStack alignItems="center" space="sm">
+            <Box flex={1} h={1} bg="$borderLight200" />
+            <Text fontSize="$xs" color="$textLight500">
+              {strings.orDivider}
+            </Text>
+            <Box flex={1} h={1} bg="$borderLight200" />
+          </HStack>
+          <Button
+            size="lg"
+            variant="outline"
+            borderColor="$borderLight300"
+            onPress={() => void handleGoogleSignIn()}
+            isDisabled={googleSubmitting}
+          >
+            <ButtonText color="$textLight800">
+              {googleSubmitting ? '…' : strings.continueWithGoogle}
+            </ButtonText>
+          </Button>
 
           <Text fontSize="$xs" color="$textLight500">
             {strings.afterLogin}

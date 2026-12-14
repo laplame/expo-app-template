@@ -32,6 +32,7 @@ import { haversineMeters } from '../utils/geo';
 import QRCode from 'react-native-qrcode-svg';
 import { resolveAppBackgroundSource } from '../constants/appBackground';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { useAppTheme } from '../theme/useAppTheme';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import { useWalletBalance, USD_TO_MXN, WELCOME_BONUS_LUXAE } from '../context/WalletBalanceContext';
@@ -50,6 +51,7 @@ import {
   getCoffeePunches,
   setCoffeePunches,
   getKycForm,
+  isKycComplete,
   getPreferredMall,
   getCachedPromotions,
   setCachedPromotions,
@@ -166,7 +168,7 @@ function getIndexTranslations(language: 'en' | 'es') {
       goToBuyButton: 'Ir a comprar',
       goToBuyButtonAmazon: 'Comprar en Amazon',
       redeemCoupon: 'Redimir cupón',
-      welcomeBonusCta: `Recibe 25 ${TOKEN_SYMBOL} (≈ %s MXN) al completar tu registro.`,
+      welcomeBonusCta: `Recibe 25 ${TOKEN_SYMBOL} (≈ %s MXN) al completar el KYC.`,
       luxaeRateUsd: `25 ${TOKEN_SYMBOL} = 25 USD`,
       luxaeRateMxn: '≈ %s MXN',
       yourMall: 'Tu tienda',
@@ -278,7 +280,7 @@ function getIndexTranslations(language: 'en' | 'es') {
     goToBuyButton: 'Go to buy',
     goToBuyButtonAmazon: 'Buy on Amazon',
     redeemCoupon: 'Redeem coupon',
-    welcomeBonusCta: `Get 25 ${TOKEN_SYMBOL} (25 USD) when you complete sign-up.`,
+    welcomeBonusCta: `Get 25 ${TOKEN_SYMBOL} (25 USD) when you complete KYC.`,
     luxaeRateUsd: `25 ${TOKEN_SYMBOL} = 25 USD`,
     luxaeRateMxn: '≈ %s MXN',
     luxaeBalanceSyncing: 'Syncing LUXAE balance…',
@@ -321,7 +323,8 @@ export default function HomeScreen() {
   // correcta de tipar esto contra ese defecto de la librería; el cast en el JSX queda documentado.
   const mainScrollRef = useRef<import('react-native').ScrollView | null>(null);
   const [promoSectionY, setPromoSectionY] = useState(0);
-  const { language, userName, appBackgroundUri } = useSettings();
+  const { language, userName, appBackgroundUri, setUserName } = useSettings();
+  const { status: authStatus, loginWithGoogle } = useAuth();
   const { influencerMode, linked } = useInfluencerLink();
   const theme = useAppTheme();
   const brand = theme.brand;
@@ -373,6 +376,7 @@ export default function HomeScreen() {
   const [showRewardsQRModal, setShowRewardsQRModal] = useState(false);
   const [showCoffeeQRModal, setShowCoffeeQRModal] = useState(false);
   const [kycPercent, setKycPercent] = useState(0);
+  const [googleSigning, setGoogleSigning] = useState(false);
   const [preferredMall, setPreferredMall] = useState<PreferredMall | null>(null);
   const [showUserQRModal, setShowUserQRModal] = useState(false);
   const [homeWalletAddress, setHomeWalletAddress] = useState<string | null>(null);
@@ -1057,7 +1061,25 @@ export default function HomeScreen() {
                   <VStack flex={1} pr="$2" space="sm">
                     {!(userName?.trim()) ? (
                       <Pressable
-                        onPress={() => (navigation as any).navigate('NYC')}
+                        onPress={() => {
+                          if (googleSigning || authStatus === 'loading') return;
+                          if (authStatus === 'authenticated') {
+                            navigation.navigate('NYC');
+                            return;
+                          }
+                          setGoogleSigning(true);
+                          void (async () => {
+                            const res = await loginWithGoogle();
+                            setGoogleSigning(false);
+                            if (!res.ok) {
+                              if (!res.cancelled && res.error) Alert.alert(appName, res.error);
+                              return;
+                            }
+                            if (res.displayName && !userName?.trim()) setUserName(res.displayName);
+                            const complete = await isKycComplete();
+                            if (!complete) navigation.navigate('NYC');
+                          })();
+                        }}
                         $pressed={{ opacity: 0.9 }}
                       >
                         <Text
@@ -1071,7 +1093,13 @@ export default function HomeScreen() {
                           {displayName}
                         </Text>
                         <Text fontSize="$sm" color="$white" opacity={0.9} mt="$2">
-                          {language === 'es' ? 'Toca para ir al registro (KYC)' : 'Tap to go to sign up (KYC)'}
+                          {googleSigning
+                            ? language === 'es'
+                              ? 'Abriendo Google…'
+                              : 'Opening Google…'
+                            : language === 'es'
+                              ? 'Toca para darte de alta con Google. Después completas el KYC.'
+                              : 'Tap to sign up with Google. KYC comes next.'}
                         </Text>
                         {FEATURE_CRYPTO ? (
                           <Text fontSize="$sm" color="$white" opacity={0.95} fontWeight="$semibold" mt="$1">

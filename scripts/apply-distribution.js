@@ -30,4 +30,8 @@ fs.writeFileSync(
   'utf8'
 );
 
+// Lo leen react-native.config.js, metro.config.js y app/build.gradle. Tiene que ser un
+// archivo: el cache de autolinking no ve DAMECODIGO_DISTRIBUTION.
+fs.writeFileSync(path.join(ROOT, 'android', '.distribution'), `${DISTRIBUTION}\n`, 'utf8');
+
 console.log(`[apply-distribution] DISTRIBUTION=${DISTRIBUTION} APP_FLAVOR=${FLAVOR}`);

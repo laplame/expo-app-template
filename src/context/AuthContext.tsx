@@ -31,6 +31,11 @@ import {
   isKycComplete,
   getKycForm,
 } from '../services/storage';
+import { beginGoogleSignIn, rememberGoogleProfileLocally } from '../services/googleSignInService';
+import {
+  persistWalletAfterGoogleSignup,
+  resetGoogleAccountBalanceCache,
+} from '../services/persistWalletAfterGoogleSignup';
 import {
   devTokenForTestUser,
   findTestUserByLogin,
@@ -68,6 +73,18 @@ type AuthContextValue = {
     ok: boolean;
     error?: string;
     effectiveRole?: AppEffectiveRole;
+  }>;
+  /**
+   * Alta o inicio con el OAuth de Google que ya usa BizneAI. Crea la cuenta antes del KYC
+   * (el KYC sigue siendo el paso siguiente). `created` es true solo en el alta nueva.
+   */
+  loginWithGoogle: () => Promise<{
+    ok: boolean;
+    cancelled?: boolean;
+    error?: string;
+    effectiveRole?: AppEffectiveRole;
+    displayName?: string;
+    created?: boolean;
   }>;
   /**
    * Alta real disparada por completar el KYC mínimo (unifica "dar de alta" con "pasar el
@@ -148,6 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const me = await authMe(token);
     if (me.ok && me.user) {
+      if (me.user.googleLinked) await persistWalletAfterGoogleSignup();
       await applySession(token, me.user, false);
       return;
     }
@@ -159,6 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await setAuthTokens(refreshed.token, refreshed.refreshToken ?? refresh);
         const me2 = refreshed.user ?? (await authMe(refreshed.token)).user;
         if (me2) {
+          if (me2.googleLinked) await persistWalletAfterGoogleSignup();
           await applySession(refreshed.token, me2, false);
           return;
         }
@@ -281,6 +300,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applySession]
   );
 
+  const loginWithGoogle = useCallback(async () => {
+    setError(null);
+    const started = await beginGoogleSignIn();
+    if (!started.ok) {
+      if (!started.cancelled && started.error) setError(started.error);
+      return { ok: false as const, cancelled: started.cancelled, error: started.error };
+    }
+    const { token, refreshToken, user, created, displayName } = started.session;
+    await setAuthTokens(token, refreshToken ?? null);
+    const meUser = user ?? (await authMe(token)).user;
+    if (!meUser) {
+      await clearAuthTokens();
+      const msg = 'No se pudo obtener el perfil del usuario';
+      setError(msg);
+      return { ok: false as const, error: msg };
+    }
+    const shownName = (await rememberGoogleProfileLocally(meUser)) || displayName;
+    await persistWalletAfterGoogleSignup();
+    await applySession(token, meUser, false);
+    void pullAndMergeIdentityOnLogin();
+    return {
+      ok: true as const,
+      effectiveRole: resolveEffectiveRole(meUser),
+      displayName: shownName || undefined,
+      created,
+    };
+  }, [applySession]);
+
   const registerFromKyc = useCallback(
     async (params: { firstName: string; lastName?: string; phone?: string; email?: string; dateOfBirth?: string }) => {
       if (status === 'authenticated') return { ok: false, error: 'Ya hay sesión activa' };
@@ -329,6 +376,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (refresh && !isDevSession) {
       await authLogout(refresh);
     }
+    resetGoogleAccountBalanceCache();
     await clearAuthTokens();
     await applySession(null, null, false);
   }, [applySession, isDevSession]);
@@ -345,6 +393,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasPermission,
       login,
       loginWithGoogleIdToken,
+      loginWithGoogle,
       registerFromKyc,
       logout,
       refreshSession,
@@ -360,6 +409,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasPermission,
       login,
       loginWithGoogleIdToken,
+      loginWithGoogle,
       registerFromKyc,
       logout,
       refreshSession,

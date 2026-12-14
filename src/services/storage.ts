@@ -1044,7 +1044,7 @@ export async function setPaymentLimitLuxae(amount: number): Promise<void> {
   }
 }
 
-/** Saldo del token LUXAE en disco (AsyncStorage); sobrevive al cerrar la app. Desinstalar la app suele borrar estos datos salvo respaldo automático del sistema. */
+/** Saldo del token LUXAE en disco (AsyncStorage). Cerrar la app lo conserva; desinstalar lo borra. Con Google, la cuenta lo vuelve a dejar aquí al entrar. */
 export async function getLuxaeBalance(): Promise<number> {
   try {
     const v = await AsyncStorage.getItem(KEYS.LUXAE_BALANCE);

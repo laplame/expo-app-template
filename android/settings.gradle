@@ -23,10 +23,21 @@ plugins {
 }
 
 extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
+  // El cache de autolinking solo compara el hash de estos archivos. android/.distribution
+  // tiene que estar: si no, un build play reutiliza el json de un build web y empaqueta
+  // libecies.so (p_align 4 KB), que Play Console rechaza.
+  def projectRoot = settings.layout.rootDirectory.dir("../")
+  def lockFiles = projectRoot.files(
+    "yarn.lock",
+    "package-lock.json",
+    "package.json",
+    "react-native.config.js",
+    "android/.distribution"
+  )
   if (System.getenv('EXPO_USE_COMMUNITY_AUTOLINKING') == '1') {
     ex.autolinkLibrariesFromCommand()
   } else {
-    ex.autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)
+    ex.autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand, projectRoot.asFile, lockFiles)
   }
 }
 expoAutolinking.useExpoModules()

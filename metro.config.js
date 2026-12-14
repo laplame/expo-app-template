@@ -2,20 +2,23 @@
 const { getDefaultConfig } = require('expo/metro-config');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const path = require('path');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { readDistribution } = require('./scripts/readDistribution');
 
 const config = getDefaultConfig(__dirname);
 
 /**
- * Build de Play (./build-apk.sh <flavor> play exporta DAMECODIGO_DISTRIBUTION=play antes de
+ * Build de Play (./build-apk.sh <flavor> play escribe android/.distribution antes de
  * invocar gradlew, que a su vez invoca Metro): excluye del bundle final los módulos de
  * wallet/cripto — no solo los oculta en UI — resolviéndolos a un stub sin contenido. Así
  * ethers, @metamask/sdk-react-native (uso en JS de la app), las 6 RPC de cadena, CoinGecko-en-
  * WalletAddressSection y el glosario DeFi quedan fuera del JS bundle del build de Play.
  * Tu identificación (AddressPayReceiveModal) se queda: firma redenciones y vincula BizneAI.
- * En cualquier otro build (web, dev) esta variable no está seteada y el resolver por defecto
- * de Metro no se toca.
+ * En cualquier otro build (web, dev) el archivo no dice play y el resolver por defecto
+ * de Metro no se toca. No leemos solo la variable de entorno: el daemon de Gradle no la ve
+ * si ya estaba corriendo.
  */
-if (process.env.DAMECODIGO_DISTRIBUTION === 'play') {
+if (readDistribution(__dirname) === 'play') {
   const stub = path.resolve(__dirname, 'src/components/CryptoDisabledStub.tsx');
   const metaMaskStub = path.resolve(__dirname, 'src/components/MetaMaskDisabledBoundary.tsx');
   const coingeckoStub = path.resolve(__dirname, 'src/services/coingeckoDisabledStub.ts');

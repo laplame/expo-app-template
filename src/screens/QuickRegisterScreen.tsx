@@ -15,21 +15,30 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useNavigation } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { setQuickProfile } from '../services/storage';
 import { createLink4DealPolygonWallet } from '../services/link4dealWallet';
 
 export default function QuickRegisterScreen() {
   const navigation = useNavigation();
-  const { language, setUserName } = useSettings();
+  const { language, userName, setUserName } = useSettings();
+  const { loginWithGoogle } = useAuth();
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
   const [phone, setPhone] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
 
   const t = useMemo(
     () => ({
       title: language === 'es' ? 'Alta en el sistema' : 'Sign up',
-      subtitle: language === 'es' ? 'Solo nombre, edad y WhatsApp para empezar.' : 'Just name, age and WhatsApp to get started.',
+      subtitle:
+        language === 'es'
+          ? 'Entra con Google para crear tu cuenta. El KYC va después.'
+          : 'Sign in with Google to create your account. KYC comes next.',
+      google: language === 'es' ? 'Continuar con Google' : 'Continue with Google',
+      googleFail: language === 'es' ? 'No se pudo iniciar sesión con Google' : 'Could not sign in with Google',
+      orDivider: language === 'es' ? 'o completa tus datos' : 'or fill in your details',
       fieldName: language === 'es' ? 'Nombre' : 'Name',
       fieldAge: language === 'es' ? 'Edad' : 'Age',
       fieldPhone: language === 'es' ? 'WhatsApp (teléfono)' : 'WhatsApp (phone)',
@@ -63,6 +72,19 @@ export default function QuickRegisterScreen() {
     (navigation as any).navigate('Home');
   };
 
+  const handleGoogleSignUp = async () => {
+    setError(null);
+    setGoogleSubmitting(true);
+    const res = await loginWithGoogle();
+    setGoogleSubmitting(false);
+    if (!res.ok) {
+      if (!res.cancelled) setError(res.error ?? t.googleFail);
+      return;
+    }
+    if (res.displayName && !userName?.trim()) setUserName(res.displayName);
+    (navigation as any).navigate('NYC');
+  };
+
   return (
     <Box flex={1} bg="$white">
       <StatusBar style="dark" />
@@ -76,6 +98,12 @@ export default function QuickRegisterScreen() {
               {t.subtitle}
             </Text>
           </Box>
+          <Button size="lg" bg="#00704A" onPress={() => void handleGoogleSignUp()} isDisabled={googleSubmitting}>
+            <ButtonText>{googleSubmitting ? '…' : t.google}</ButtonText>
+          </Button>
+          <Text fontSize="$xs" color="$textLight500" textAlign="center">
+            {t.orDivider}
+          </Text>
           <FormControl>
             <FormControlLabel><FormControlLabelText>{t.fieldName} *</FormControlLabelText></FormControlLabel>
             <Input><InputField value={name} onChangeText={setName} placeholder={t.fieldName} /></Input>
