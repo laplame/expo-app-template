@@ -547,6 +547,18 @@ export async function postPromotion(
   }
 }
 
+/** Sigue en el feed: status active y `validUntil` todavía en el futuro. La caché local no revalida sola. */
+export function promotionIsCurrent(
+  doc: { status?: string; validUntil?: string },
+  now = Date.now()
+): boolean {
+  if (doc.status && doc.status !== 'active') return false;
+  if (!doc.validUntil) return true;
+  const until = new Date(doc.validUntil).getTime();
+  if (!Number.isFinite(until)) return true;
+  return until > now;
+}
+
 export async function getPromotions(params: GetPromotionsParams = {}): Promise<GetPromotionsResult> {
   try {
     const q = new URLSearchParams();

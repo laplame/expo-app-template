@@ -5,7 +5,7 @@ import { RootStackParamList } from '../navigation/AppNavigator';
 import { DRAWER_NAV_ITEMS, filterDrawerItems } from '../navigation/drawerNavConfig';
 import { useSettings } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
-import { appVersion, appBuild, appTimestamp } from '../version';
+import { appVersion, appBuild, appTimestamp, appChannel } from '../version';
 import AppMenuBackground from './AppMenuBackground';
 import { getAppTheme } from '../theme/appThemes';
 import { getRoleLabel } from '../types/authRoles';
@@ -120,8 +120,13 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
 
         <Box px="$4" py="$3" borderTopWidth={1} borderTopColor="rgba(0,0,0,0.08)" bg="rgba(255,255,255,0.92)">
           <Text fontSize="$xs" color="$textLight500">
-            v{appVersion} ({language === 'es' ? 'build' : 'build'} {appBuild})
+            v{appVersion} (build {appBuild})
           </Text>
+          {appChannel === 'open-testing' ? (
+            <Text fontSize="$xs" color={themeDef.brand} fontWeight="$semibold" mt="$1">
+              {language === 'es' ? 'Testing abierto' : 'Open testing'}
+            </Text>
+          ) : null}
           <Text fontSize="$xs" color="$textLight400" mt="$1">
             {new Date(appTimestamp).toLocaleString(language === 'es' ? 'es' : 'en-US', {
               dateStyle: 'short',

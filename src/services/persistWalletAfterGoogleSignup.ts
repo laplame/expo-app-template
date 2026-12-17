@@ -5,12 +5,14 @@ import { getSiteOrigin } from '../utils/influencerProfileUrl';
 import {
   getAuthAccessToken,
   getInfluencerLinkBonusGranted,
+  appendWalletLedgerEntry,
   getKycForm,
   getLuxaeBalance,
   getPointsWithdrawalOffset,
   getThreeFieldsBonusGranted,
   getUserName,
   getWalletAddresses,
+  getWalletLedger,
   getWelcomeBonusGranted,
   loadPersistedInfluencerLink,
   setInfluencerLinkBonusGranted,
@@ -86,6 +88,31 @@ async function restoreOnce(): Promise<boolean> {
   return ok;
 }
 
+const WELCOME_BONUS_LUXAE = 25;
+
+/** El regalo de 25 puntos se acredita al tener el KYC parcial, no cuando el servidor solo marca la bandera. */
+export async function creditWelcomeBonusForPartialKyc(): Promise<void> {
+  const form = await getKycForm();
+  const fullName = (form.fullName ?? '').trim();
+  const phone = (form.phone ?? '').trim();
+  const dateOfBirth = (form.dateOfBirth ?? '').trim();
+  if (!fullName || !phone || !dateOfBirth) return;
+  const ledger = await getWalletLedger();
+  if (ledger.some((entry) => entry.titleEs === 'Bono de bienvenida (KYC)' || entry.titleEn === 'Welcome bonus (KYC)')) {
+    await setWelcomeBonusGranted(true);
+    return;
+  }
+  const current = await getLuxaeBalance();
+  await setLuxaeBalance(current + WELCOME_BONUS_LUXAE);
+  await setWelcomeBonusGranted(true);
+  await appendWalletLedgerEntry({
+    kind: 'income',
+    amountLuxae: WELCOME_BONUS_LUXAE,
+    titleEs: 'Bono de bienvenida (KYC)',
+    titleEn: 'Welcome bonus (KYC)',
+  });
+}
+
 async function restoreFromAccount(): Promise<boolean> {
   const identity = await getIdentityFromBackend();
   if (!identity.ok || !identity.data) return false;
@@ -103,7 +130,10 @@ async function restoreFromAccount(): Promise<boolean> {
   await restoreKycDraft(data);
   await restoreInfluencerLink(data);
 
-  if (!remoteKnown) return false;
+  if (!remoteKnown) {
+    await creditWelcomeBonusForPartialKyc();
+    return false;
+  }
 
   const [local, offset] = await Promise.all([getLuxaeBalance(), getPointsWithdrawalOffset()]);
   const localVisible = Math.max(0, local + remote - offset);
@@ -132,6 +162,7 @@ async function restoreFromAccount(): Promise<boolean> {
       // Sin red: el saldo ya quedó en la cuenta o en el teléfono.
     }
   }
+  await creditWelcomeBonusForPartialKyc();
   return true;
 }
 

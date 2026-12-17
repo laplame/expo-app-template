@@ -38,7 +38,7 @@ function firebaseAuth(): Auth {
   return auth;
 }
 
-/** Intercambia el idToken de Google (expo-auth-session) por un ID token de Firebase. */
+/** Intercambia el idToken de Google por un ID token de Firebase. */
 export async function firebaseIdTokenFromGoogle(googleIdToken: string): Promise<string> {
   const credential = GoogleAuthProvider.credential(googleIdToken);
   const signedIn = await signInWithCredential(firebaseAuth(), credential);

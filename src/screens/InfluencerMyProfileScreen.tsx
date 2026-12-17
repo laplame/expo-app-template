@@ -135,11 +135,11 @@ export default function InfluencerMyProfileScreen() {
         <StatusBar style="dark" />
         <Text fontSize="$md" color="$textLight700">
           {es
-            ? 'Vincula tu perfil en Influencers y votar para ver el QR y los enlaces.'
-            : 'Link your profile in Influencers & Vote to see the QR and links.'}
+            ? 'Vincula tu perfil de influencer en Monetización para ver el QR y los enlaces.'
+            : 'Link your influencer profile in Monetization to see the QR and links.'}
         </Text>
-        <Button mt="$4" bg={brand} onPress={() => navigation.navigate('InfluencersList')}>
-          <ButtonText>{es ? 'Influencers y votar' : 'Influencers & Vote'}</ButtonText>
+        <Button mt="$4" bg={brand} onPress={() => navigation.navigate('Monetization')}>
+          <ButtonText>{es ? 'Ir a Monetización' : 'Go to Monetization'}</ButtonText>
         </Button>
       </Box>
     );
@@ -176,6 +176,9 @@ export default function InfluencerMyProfileScreen() {
             </Text>
           </Box>
 
+          <Button bg={brand} onPress={() => navigation.navigate('Monetization')}>
+            <ButtonText>{es ? 'Monetización' : 'Monetization'}</ButtonText>
+          </Button>
           {FEATURE_CRYPTO ? (
             <Button bg={brand} onPress={() => navigation.navigate('CryptoMarketingUpload')}>
               <ButtonText>{es ? 'Subir promoción CryptoMarketing' : 'Upload CryptoMarketing promotion'}</ButtonText>

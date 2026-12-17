@@ -489,6 +489,17 @@ export async function clearAuthTokens(): Promise<void> {
   }
 }
 
+/** Borra la cuenta y los datos guardados en este dispositivo. No llama al servidor. */
+export async function clearDeviceAccountData(): Promise<void> {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const local = keys.filter((key) => key.startsWith('@link4deal/'));
+    if (local.length > 0) await AsyncStorage.multiRemove(local);
+  } catch {
+    // ignore
+  }
+}
+
 /** true si el usuario tiene registro básico (QuickProfile o KYC) para recompensas en token LUXAE por influencer */
 export async function hasBasicRegistration(): Promise<boolean> {
   const quick = await getQuickProfile();

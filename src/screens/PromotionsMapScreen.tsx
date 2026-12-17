@@ -17,6 +17,7 @@ import { useSettings } from '../context/SettingsContext';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
 import {
   getPromotions,
+  promotionIsCurrent,
   ApiPromotionDoc,
   getStoreCoordinatesFromDoc,
   isInStoreGpsCoupon,
@@ -159,7 +160,8 @@ export default function PromotionsMapScreen() {
     setLoading(true);
     getPromotions({ limit: 12, status: 'active' }).then((res) => {
       if (cancelled) return;
-      const apiPromos = res.ok && res.docs?.length ? res.docs.map((d) => mapApiDocToPromotion(d, userLocation)) : [];
+      const liveDocs = res.ok && res.docs?.length ? res.docs.filter((d) => promotionIsCurrent(d)) : [];
+      const apiPromos = liveDocs.map((d) => mapApiDocToPromotion(d, userLocation));
       const list = [...apiPromos];
       list.sort((a, b) => {
         const da = a.distanceKm ?? Number.POSITIVE_INFINITY;

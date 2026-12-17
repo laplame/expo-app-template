@@ -43,6 +43,7 @@ module.exports = {
         },
       ],
       'expo-web-browser',
+      '@react-native-google-signin/google-signin',
       [
         'expo-camera',
         {
@@ -54,6 +55,7 @@ module.exports = {
     ],
     android: {
       ...appJson.expo.android,
+      googleServicesFile: './google-services.json',
       versionCode: build,
     },
     ios: {

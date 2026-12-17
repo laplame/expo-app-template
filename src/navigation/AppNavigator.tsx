@@ -10,6 +10,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import { Pressable, Text } from '@gluestack-ui/themed';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { useAppTheme } from '../theme/useAppTheme';
 import HomeScreen from '../screens/HomeScreen';
 import RewardsScreen from '../screens/RewardsScreen';
@@ -32,7 +33,6 @@ import NetworkP2PScreen from '../screens/NetworkP2PScreen';
 import EmailDexScreen from '../screens/EmailDexScreen';
 import LoginScreen from '../screens/LoginScreen';
 import UserDashboardScreen from '../screens/UserDashboardScreen';
-import InfluencerDashboardScreen from '../screens/InfluencerDashboardScreen';
 import BusinessDashboardScreen from '../screens/BusinessDashboardScreen';
 import DealHunterDashboardScreen from '../screens/DealHunterDashboardScreen';
 import SuperuserDashboardScreen from '../screens/SuperuserDashboardScreen';
@@ -77,7 +77,6 @@ export type RootStackParamList = {
   EmailDex: undefined;
   Login: undefined;
   UserDashboard: undefined;
-  InfluencerDashboard: undefined;
   BusinessDashboard: undefined;
   DealHunterDashboard: undefined;
   SuperuserDashboard: undefined;
@@ -112,10 +111,13 @@ function GatedDefiDealScreen() {
 
 function StackNavigator() {
   const { language } = useSettings();
+  const { status } = useAuth();
   const theme = useAppTheme();
+  const initialRoute = status === 'authenticated' ? 'Home' : 'NYC';
+  if (status === 'loading') return null;
   return (
     <Stack.Navigator
-      initialRouteName="Home"
+      initialRouteName={initialRoute}
       screenListeners={({ navigation }) => ({
         focus: () => {
           navigation.getParent()?.dispatch(DrawerActions.closeDrawer());
@@ -156,7 +158,7 @@ function StackNavigator() {
       <Stack.Screen
         name="NYC"
         component={NYCScreen}
-        options={{ title: 'NYC' }}
+        options={{ title: language === 'es' ? 'Darse de alta' : 'Sign up' }}
       />
       <Stack.Screen
         name="RequestPromoCode"
@@ -292,13 +294,6 @@ function StackNavigator() {
         component={UserDashboardScreen}
         options={{
           title: language === 'es' ? 'Panel usuario' : 'User panel',
-        }}
-      />
-      <Stack.Screen
-        name="InfluencerDashboard"
-        component={InfluencerDashboardScreen}
-        options={{
-          title: language === 'es' ? 'Panel influencer' : 'Influencer panel',
         }}
       />
       <Stack.Screen

@@ -21,7 +21,8 @@ import { getAppTheme } from '../theme/appThemes';
 import AppThemePicker from '../components/AppThemePicker';
 import { TOKEN_SYMBOL } from '../constants/luxToken';
 import { FEATURE_CRYPTO } from '../features';
-import { getPreferredMall, setPreferredMall, type PreferredMall } from '../services/storage';
+import { clearDeviceAccountData, getPreferredMall, setPreferredMall, type PreferredMall } from '../services/storage';
+import { signOutGoogleOnDevice } from '../services/googleSignInService';
 import { getStoresNearUser } from '../data/nearbyStores';
 import {
   fetchBizneAiShops,
@@ -61,6 +62,7 @@ export default function SettingsScreen() {
     setAppBackgroundUri,
     paymentLimitLuxae,
     setPaymentLimitLuxae,
+    setUserName,
   } = useSettings();
   const [backgroundDraft, setBackgroundDraft] = useState(appBackgroundUri);
   const [preferredMall, setPreferredMallState] = useState<PreferredMall | null>(null);
@@ -70,7 +72,7 @@ export default function SettingsScreen() {
   const [bizneError, setBizneError] = useState<string | null>(null);
   /** Solo ES: café resaltado antes de pulsar «Guardar café preferido». */
   const [biznePendingShopId, setBiznePendingShopId] = useState<string | null>(null);
-  const { status: authStatus, user, isDevSession, refreshSession } = useAuth();
+  const { status: authStatus, user, isDevSession, refreshSession, logout } = useAuth();
   const [dealHunterLoading, setDealHunterLoading] = useState(false);
   const dealHunterActive = hasDealHunterProfile(user);
 
@@ -160,20 +162,29 @@ export default function SettingsScreen() {
     Alert.alert(
       language === 'es' ? 'Eliminar mi cuenta y mis datos' : 'Delete my account and data',
       language === 'es'
-        ? 'Se abrirá una página web para pedir la eliminación de tu cuenta y tus datos (identidad, ubicación, fotos, wallet, dispositivo). No necesitas reinstalar la app.'
-        : 'This opens a web page to request deletion of your account and data (identity, location, photos, wallet, device). You do not need to reinstall the app.',
+        ? 'Esta acción no se puede deshacer. Perderás tus puntos acumulados y tu firma. Primero se borran del dispositivo y después se abre el formulario web.'
+        : 'This action cannot be undone. You will lose your accumulated points and your signature. They are deleted from this device first, then the web form opens.',
       [
         { text: language === 'es' ? 'Cancelar' : 'Cancel', style: 'cancel' },
         {
-          text: language === 'es' ? 'Continuar' : 'Continue',
+          text: language === 'es' ? 'Borrar y continuar' : 'Delete and continue',
           style: 'destructive',
           onPress: () => {
-            Linking.openURL('https://www.damecodigo.com/eliminar-cuenta').catch(() => {});
+            void (async () => {
+              await logout();
+              await clearDeviceAccountData();
+              setUserName(null);
+              setWalletDeviceId(null);
+              setWalletCardQrValue('');
+              setWalletCardLinked(false);
+              await signOutGoogleOnDevice();
+              Linking.openURL('https://www.damecodigo.com/eliminar-cuenta').catch(() => {});
+            })();
           },
         },
       ]
     );
-  }, [language]);
+  }, [language, logout, setUserName]);
 
   useEffect(() => {
     setPaymentLimitDraft(String(paymentLimitLuxae));

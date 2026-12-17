@@ -36,6 +36,7 @@ const ROLE_PERMISSIONS: Record<AppEffectiveRole, ReadonlySet<AuthPermission>> = 
     'home',
     'wallet',
     'kyc',
+    'upload_promotions',
     'influencer_dashboard',
     'influencer_monetization',
     'influencers_feed',
@@ -169,7 +170,7 @@ export function getRoleLabel(role: AppEffectiveRole, language: 'es' | 'en'): str
 export function getDefaultDashboardRoute(role: AppEffectiveRole): keyof import('../navigation/AppNavigator').RootStackParamList {
   switch (role) {
     case 'influencer':
-      return 'InfluencerDashboard';
+      return 'InfluencerMyProfile';
     case 'business':
       return 'BusinessDashboard';
     case 'deal_hunter':

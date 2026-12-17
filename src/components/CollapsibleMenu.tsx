@@ -64,7 +64,7 @@ export default function CollapsibleMenu({ items }: CollapsibleMenuProps) {
   });
 
   const handleMenuItemPress = (screen: keyof RootStackParamList, params?: any) => {
-    navigation.navigate(screen, params);
+    (navigation as { navigate: (name: string, params?: object) => void }).navigate(screen, params);
     setIsExpanded(false);
     Animated.timing(rotateValue, {
       toValue: 0,

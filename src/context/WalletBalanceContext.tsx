@@ -13,6 +13,7 @@ import {
   getInfluencerLinkBonusGranted,
   setInfluencerLinkBonusGranted,
   appendWalletLedgerEntry,
+  getWalletLedger,
   getRemoteLuxaeBalanceCache,
   setRemoteLuxaeBalanceCache,
   getPointsWithdrawalOffset,
@@ -21,7 +22,10 @@ import {
 import type { WalletLedgerKind } from '../services/storage';
 import { fetchRemoteWalletBalance } from '../services/walletBalanceApi';
 import { reportTrackedWalletBalance } from '../services/userIdentityApi';
-import { restoreGoogleAccountBalance } from '../services/persistWalletAfterGoogleSignup';
+import {
+  creditWelcomeBonusForPartialKyc,
+  restoreGoogleAccountBalance,
+} from '../services/persistWalletAfterGoogleSignup';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import { FEATURE_CRYPTO } from '../features';
 import { useAuth } from './AuthContext';
@@ -93,12 +97,14 @@ interface WalletBalanceContextData {
   totalUsd: number;
   pricesForCalculation: CoinPrices;
   luxaeBalance: number;
-  /** Otorga 25 unidades TOKEN_SYMBOL (25 USD) una sola vez al completar KYC. */
+  /** Otorga 25 unidades TOKEN_SYMBOL (25 USD) una sola vez al completar el KYC parcial con Google. */
   grantWelcomeBonus: () => Promise<boolean>;
   /** Otorga 50 unidades TOKEN_SYMBOL (50 USD) una sola vez al tener nombre, fecha nacimiento y teléfono. */
   grantThreeFieldsBonus: () => Promise<boolean>;
   /** Una sola vez, al vincular el perfil con la URL de influencer. */
   grantInfluencerLinkBonus: () => Promise<boolean>;
+  /** Revierte el bono de vincular perfil (si se otorgó) al desvincular — no se puede deshacer. */
+  revokeInfluencerLinkBonus: () => Promise<void>;
   /** Suma saldo TOKEN_SYMBOL (ej. 10 por subir promoción). Se refleja en Home y Wallet. */
   addLuxaeBalance: (
     amount: number,
@@ -190,12 +196,14 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
   const remoteNetworkAppliedRef = useRef(false);
 
   useEffect(() => {
-    if (authStatus !== 'authenticated' || authUser?.googleLinked !== true) return;
+    if (authStatus !== 'authenticated') return;
     let cancelled = false;
-    restoreGoogleAccountBalance()
+    const ready = authUser?.googleLinked === true ? restoreGoogleAccountBalance() : Promise.resolve(false);
+    ready
       .then(() => {
         if (cancelled) return;
         return runLuxaeExclusive(async () => {
+          await creditWelcomeBonusForPartialKyc();
           const [local, remote, offset] = await Promise.all([
             getLuxaeBalance(),
             getRemoteLuxaeBalanceCache(),
@@ -207,6 +215,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
             latestRemoteRef.current = remote;
             setWithdrawalOffsetState(offset);
           }
+          void reportTrackedWalletBalance();
           return local;
         });
       })
@@ -294,8 +303,19 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
 
   const grantWelcomeBonus = useCallback(async (): Promise<boolean> => {
     return runLuxaeExclusive(async () => {
-      const already = await getWelcomeBonusGranted();
-      if (already) return false;
+      const ledger = await getWalletLedger();
+      const credited = ledger.some(
+        (entry) => entry.titleEs === 'Bono de bienvenida (KYC)' || entry.titleEn === 'Welcome bonus (KYC)'
+      );
+      if (credited) {
+        if (!(await getWelcomeBonusGranted())) await setWelcomeBonusGranted(true);
+        return false;
+      }
+      // El servidor marca el premio al guardar el KYC parcial, pero no suma los puntos.
+      // Si en este teléfono ya hay movimientos y el regalo no está, hay que acreditarlo.
+      const flagged = await getWelcomeBonusGranted();
+      if (flagged && ledger.length === 0) return false;
+      if (flagged) await setWelcomeBonusGranted(false);
       const current = await getLuxaeBalance();
       const next = current + WELCOME_BONUS_LUXAE;
       await setLuxaeBalance(next);
@@ -349,6 +369,27 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
         titleEn: 'Reward for linking your influencer profile',
       });
       return true;
+    });
+  }, [runLuxaeExclusive]);
+
+  /**
+   * Al desvincular el perfil de influencer se borra toda la wallet (puntos) de esta cuenta —
+   * acción pedida explícitamente como irreversible, no solo una reversa del bono de 5 puntos.
+   * El flag de bono otorgado NO se resetea, para que vincular de nuevo no vuelva a regalarlo.
+   */
+  const revokeInfluencerLinkBonus = useCallback(async (): Promise<void> => {
+    return runLuxaeExclusive(async () => {
+      const current = await getLuxaeBalance();
+      if (current <= 0) return;
+      await setLuxaeBalance(0);
+      setLuxaeBalanceState(0);
+      void trackVisibleBalance(0);
+      await appendWalletLedgerEntry({
+        kind: 'payment',
+        amountLuxae: -current,
+        titleEs: 'Wallet borrada al desvincular el perfil de influencer',
+        titleEn: 'Wallet cleared after unlinking the influencer profile',
+      });
     });
   }, [runLuxaeExclusive]);
 
@@ -465,6 +506,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
       grantWelcomeBonus,
       grantThreeFieldsBonus,
       grantInfluencerLinkBonus,
+      revokeInfluencerLinkBonus,
       addLuxaeBalance,
       subtractLuxaeBalance,
       luxaeHydrated,
@@ -483,6 +525,7 @@ export function WalletBalanceProvider({ children }: { children: React.ReactNode 
     grantWelcomeBonus,
     grantThreeFieldsBonus,
     grantInfluencerLinkBonus,
+    revokeInfluencerLinkBonus,
     addLuxaeBalance,
     subtractLuxaeBalance,
     luxaeHydrated,
@@ -521,6 +564,7 @@ export function useWalletBalance(): WalletBalanceContextValue {
       grantWelcomeBonus: async () => false,
       grantThreeFieldsBonus: async () => false,
       grantInfluencerLinkBonus: async () => false,
+      revokeInfluencerLinkBonus: async () => {},
       addLuxaeBalance: async () => 0,
       subtractLuxaeBalance: async () => 0,
       luxaeHydrated: true,

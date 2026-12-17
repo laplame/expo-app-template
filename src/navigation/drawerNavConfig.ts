@@ -87,15 +87,6 @@ export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
     audience: 'influencer',
   },
   {
-    id: '8inf',
-    titleEn: 'Influencer panel',
-    titleEs: 'Panel influencer',
-    screen: 'InfluencerDashboard',
-    icon: '🎬',
-    permission: 'influencer_dashboard',
-    audience: 'influencer',
-  },
-  {
     id: '8biz',
     titleEn: 'Business panel',
     titleEs: 'Panel negocio',
@@ -130,17 +121,6 @@ export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
     icon: '🛡️',
     permission: 'admin_crm',
     audience: 'influencer',
-  },
-  {
-    id: '8b',
-    titleEn: 'Monetization',
-    titleEs: 'Monetización',
-    screen: 'Monetization',
-    icon: '💰',
-    // Visible desde el principio, incluso sin perfil de influencer vinculado:
-    // MonetizationScreen ya resuelve internamente (hasPermission('influencer_dashboard'))
-    // si muestra el panel de influencer o la pantalla de onboarding para vincular el perfil.
-    permission: 'home',
   },
   { id: '8p2p', titleEn: 'Social Layer', titleEs: 'Social Layer', screen: 'NetworkP2P', icon: '📡', permission: 'home' },
   { id: '9', titleEn: 'Settings', titleEs: 'Configuración', screen: 'Settings', icon: '⚙️', permission: 'settings' },

@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Platform, Linking } from 'react-native';
+import { Alert, Platform, Linking } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import {
   Box,
@@ -24,6 +24,7 @@ import { pushKycCompleteToBackend } from '../services/identitySync';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
 import { requestKycWhatsappCode, verifyKycWhatsappCode } from '../services/kycWhatsappApi';
 import { useBrandTheme } from '../theme/useBrandTheme';
+import PartialKycForm, { partialKycComplete } from '../components/PartialKycForm';
 
 const WHATSAPP_KYC_REQUIRED = process.env.EXPO_PUBLIC_KYC_WHATSAPP_REQUIRED === 'true';
 
@@ -52,9 +53,9 @@ const getDeviceLanguage = (): 'en' | 'es' => {
 export default function NYCScreen() {
   const navigation = useNavigation();
   const { language, setUserName } = useSettings();
-  const { brand, brandBg, brandBorder } = useBrandTheme();
+  const { brand, brandBg } = useBrandTheme();
   const { refreshVerificationAccess } = useVerificationAccess();
-  const { status: authStatus, user: authUser, registerFromKyc } = useAuth();
+  const { status: authStatus, user: authUser, registerFromKyc, loginWithGoogle } = useAuth();
   const { grantWelcomeBonus, grantThreeFieldsBonus } = useWalletBalance();
   const [verificationStatus, setVerificationStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [biometricError, setBiometricError] = useState<string | null>(null);
@@ -68,17 +69,27 @@ export default function NYCScreen() {
   const [whatsappError, setWhatsappError] = useState<string | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentError, setConsentError] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const [kycRefresh, setKycRefresh] = useState(0);
 
   useEffect(() => {
     getKycForm().then((data) => setSavedForm(data));
   }, []);
 
   const t = {
-    title: language === 'es' ? 'Conoce a tu cliente' : 'Know Your Client',
+    title: language === 'es' ? 'Darse de alta' : 'Sign up',
     subtitle:
       language === 'es'
-        ? 'Completa tu perfil y verificación'
-        : 'Complete your profile and verification',
+        ? savedForm !== null && !partialKycComplete(savedForm)
+          ? 'Nombre, teléfono y fecha de nacimiento.'
+          : 'Entra con Google o completa tus datos'
+        : savedForm !== null && !partialKycComplete(savedForm)
+          ? 'Name, phone and date of birth.'
+          : 'Continue with Google or fill in your details',
+    google: language === 'es' ? 'Continuar con Google' : 'Continue with Google',
+    googleWorking: language === 'es' ? 'Abriendo Google…' : 'Opening Google…',
+    googleFail: language === 'es' ? 'No se pudo iniciar sesión con Google' : 'Could not sign in with Google',
+    kycTitle: language === 'es' ? 'KYC (Conoce a tu cliente)' : 'KYC (Know Your Client)',
     status: language === 'es' ? 'Estado de verificación' : 'Verification status',
     pending: language === 'es' ? 'Pendiente' : 'Pending',
     verified: language === 'es' ? 'Verificado' : 'Verified',
@@ -360,12 +371,52 @@ export default function NYCScreen() {
           {/* Header */}
           <Box bg={brand} borderRadius="$xl" p="$5">
             <Text fontSize="$2xl" fontWeight="$bold" color="$white">
-              NYC
+              {t.title}
             </Text>
             <Text fontSize="$sm" color="$white" opacity={0.9} mt="$1">
               {t.subtitle}
             </Text>
           </Box>
+
+          {authStatus !== 'authenticated' ? (
+            <Button
+              size="lg"
+              bg={brand}
+              onPress={() => {
+                if (googleSubmitting) return;
+                setGoogleSubmitting(true);
+                void (async () => {
+                  const res = await loginWithGoogle();
+                  setGoogleSubmitting(false);
+                  if (!res.ok) {
+                    if (!res.cancelled && res.error) Alert.alert(t.title, res.error || t.googleFail);
+                    return;
+                  }
+                  const data = await getKycForm();
+                  setSavedForm(data);
+                  setKycRefresh((n) => n + 1);
+                  if (partialKycComplete(data)) {
+                    (navigation as any).navigate('Home');
+                  }
+                })();
+              }}
+              isDisabled={googleSubmitting || authStatus === 'loading'}
+            >
+              <ButtonText>{googleSubmitting ? t.googleWorking : t.google}</ButtonText>
+            </Button>
+          ) : null}
+
+          {savedForm !== null && !partialKycComplete(savedForm) ? (
+            <PartialKycForm
+              refreshKey={kycRefresh}
+              onDone={() => {
+                void getKycForm().then(setSavedForm);
+                (navigation as any).navigate('Home');
+              }}
+            />
+          ) : null}
+
+          {/* El KYC completo ya no se bloquea por puntos: debe estar activo desde el alta. */}
 
           {/* What is KYC - Explicación */}
           <Box width="100%">

@@ -126,7 +126,7 @@ function SuperuserDashboardContent() {
             size="md"
             variant="outline"
             borderColor={brand}
-            onPress={() => navigation.navigate('InfluencerDashboard')}
+            onPress={() => navigation.navigate('Monetization')}
           >
             <ButtonText color={brand}>{strings.influencerDash}</ButtonText>
           </Button>

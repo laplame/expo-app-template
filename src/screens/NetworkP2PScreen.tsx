@@ -36,9 +36,11 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SimplePool, finalizeEvent, getPublicKey, nip05, nip18, nip25 } from 'nostr-tools';
 import { resolveAppBackgroundSource } from '../constants/appBackground';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { useVerificationAccess } from '../context/VerificationAccessContext';
 import type { RootStackParamList } from '../navigation/AppNavigator';
-import { getNetworkP2PStrings } from '../i18n/uiStrings';
+import { getNetworkP2PStrings, type UiLanguage } from '../i18n/uiStrings';
+import { translateText, languageDisplayName } from '../services/translateService';
 import { FEATURE_CRYPTO } from '../features';
 import { DEFAULT_NOSTR_RELAYS } from '../services/nostrRelays';
 import {
@@ -96,7 +98,7 @@ import {
 } from '../services/cloudinary';
 import { buildNostrNoteFromMedia } from '../utils/nostrComposeMedia';
 import PromotionCard from '../components/PromotionCard';
-import { getPromotions, type ApiPromotionDoc } from '../services/promotionsApi';
+import { getPromotions, promotionIsCurrent, type ApiPromotionDoc } from '../services/promotionsApi';
 import { getCachedPromotions, setCachedPromotions } from '../services/storage';
 import {
   buildDebateReplyEvent,
@@ -192,6 +194,10 @@ function NostrContentText({
   mutedColor,
   readMoreLabel,
   readLessLabel,
+  language,
+  viewOriginalLabel,
+  viewTranslationLabel,
+  translatedFromLabel,
 }: {
   content: string;
   bodyStyle: object;
@@ -199,13 +205,39 @@ function NostrContentText({
   mutedColor: string;
   readMoreLabel: string;
   readLessLabel: string;
+  language: UiLanguage;
+  viewOriginalLabel: string;
+  viewTranslationLabel: string;
+  translatedFromLabel: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const isLong = content.length > POST_TRUNCATE_CHARS;
+  const [translation, setTranslation] = useState<{ text: string; sourceLang: string } | null>(null);
+  const [showOriginal, setShowOriginal] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setTranslation(null);
+    setShowOriginal(false);
+    translateText(content, language).then((res) => {
+      if (!cancelled) setTranslation(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, language]);
+
+  // Solo se ofrece la traducción cuando el idioma detectado del post difiere del de la app;
+  // si falla la llamada (sin red, endpoint caído) `translation` queda en null y no se nota
+  // ningún cambio de comportamiento — se sigue mostrando el texto original de siempre.
+  const isTranslated =
+    !!translation && !!translation.sourceLang && translation.sourceLang !== language && translation.text.trim() !== '';
+  const displayedContent = isTranslated && !showOriginal ? translation!.text : content;
+
+  const isLong = displayedContent.length > POST_TRUNCATE_CHARS;
   const shown =
     isLong && !expanded
-      ? `${content.slice(0, POST_TRUNCATE_CHARS).trimEnd()}…`
-      : content;
+      ? `${displayedContent.slice(0, POST_TRUNCATE_CHARS).trimEnd()}…`
+      : displayedContent;
 
   const segments = useMemo(() => {
     const parts: { text: string; type: 'text' | 'url' | 'hashtag' }[] = [];
@@ -258,6 +290,20 @@ function NostrContentText({
             {expanded ? readLessLabel : readMoreLabel}
           </Text>
         </Pressable>
+      ) : null}
+      {isTranslated ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+          {!showOriginal ? (
+            <Text style={{ color: mutedColor, fontSize: 12 }}>
+              {translatedFromLabel} {languageDisplayName(translation!.sourceLang, language)}
+            </Text>
+          ) : null}
+          <Pressable onPress={() => setShowOriginal((v) => !v)} hitSlop={6}>
+            <Text style={{ color: mutedColor, fontSize: 12, fontWeight: '700' }}>
+              {showOriginal ? viewTranslationLabel : viewOriginalLabel}
+            </Text>
+          </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -463,6 +509,7 @@ export default function NetworkP2PScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
   const { language, appTheme, appBackgroundUri, setAppTheme } = useSettings();
+  const { user: authUser } = useAuth();
   const { revealWalletAddresses } = useVerificationAccess();
   const t = useMemo(() => getNetworkP2PStrings(language), [language]);
   const palette = useMemo(() => getSocialLayerColors(appTheme), [appTheme]);
@@ -564,7 +611,7 @@ export default function NetworkP2PScreen() {
     useCallback(() => {
       let cancelled = false;
       const task = InteractionManager.runAfterInteractions(() => {
-        getNostrLinkedDisplayName().then((n) => {
+        getNostrLinkedDisplayName(authUser?.email).then((n) => {
           if (!cancelled) setLinkedDisplayName(n);
         });
       });
@@ -572,7 +619,7 @@ export default function NetworkP2PScreen() {
         cancelled = true;
         task.cancel();
       };
-    }, [])
+    }, [authUser?.email])
   );
 
   useEffect(() => {
@@ -893,12 +940,12 @@ export default function NetworkP2PScreen() {
     let cancelled = false;
     getCachedPromotions().then((cached) => {
       if (!cancelled && Array.isArray(cached) && cached.length > 0) {
-        setFollowingPromos(cached as ApiPromotionDoc[]);
+        setFollowingPromos((cached as ApiPromotionDoc[]).filter((doc) => promotionIsCurrent(doc)));
       }
     });
     getPromotions({ limit: 12, page: 1, status: 'active' }).then((res) => {
       if (cancelled || !res.ok) return;
-      const docs = res.docs ?? [];
+      const docs = (res.docs ?? []).filter((doc) => promotionIsCurrent(doc));
       setFollowingPromos(docs);
       if (docs.length > 0) void setCachedPromotions(docs);
     });
@@ -1406,6 +1453,10 @@ export default function NetworkP2PScreen() {
               mutedColor={palette.muted}
               readMoreLabel={t.readMore}
               readLessLabel={t.readLess}
+              language={language}
+              viewOriginalLabel={t.viewOriginal}
+              viewTranslationLabel={t.viewTranslation}
+              translatedFromLabel={t.translatedFrom}
             />
             {item.imageUrls.map((uri) => (
               <FeedNoteImage
@@ -1957,6 +2008,10 @@ export default function NetworkP2PScreen() {
                           mutedColor={palette.muted}
                           readMoreLabel={t.readMore}
                           readLessLabel={t.readLess}
+                          language={language}
+                          viewOriginalLabel={t.viewOriginal}
+                          viewTranslationLabel={t.viewTranslation}
+                          translatedFromLabel={t.translatedFrom}
                         />
                       </View>
                     </View>

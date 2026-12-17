@@ -73,7 +73,7 @@ export default function LoginScreen() {
   const goToDashboardForRole = (effectiveRole: string) => {
     switch (effectiveRole) {
       case 'influencer':
-        navigation.replace('InfluencerDashboard');
+        navigation.replace('InfluencerMyProfile');
         break;
       case 'business':
         navigation.replace('BusinessDashboard');

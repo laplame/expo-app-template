@@ -1,9 +1,21 @@
-import * as Linking from 'expo-linking';
-import * as WebBrowser from 'expo-web-browser';
-import { authGoogleHandoff, googleAuthStartUrl, type AuthUser } from './authApi';
+import {
+  GoogleSignin,
+  isErrorWithCode,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
+import { firebaseIdTokenFromGoogle, isGoogleSignInConfigured } from '../lib/firebase';
+import { authLoginWithFirebase, type AuthUser } from './authApi';
 import { getKycForm, getUserName, setKycForm, setUserName } from './storage';
 
-WebBrowser.maybeCompleteAuthSession();
+let googleConfigured = false;
+
+function ensureGoogleConfigured(): void {
+  if (googleConfigured) return;
+  GoogleSignin.configure({
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+  });
+  googleConfigured = true;
+}
 
 export type GoogleSignInSession = {
   token: string;
@@ -12,12 +24,6 @@ export type GoogleSignInSession = {
   created: boolean;
   displayName: string;
 };
-
-function queryValue(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
-  return '';
-}
 
 /** Nombre visible. Si Google solo dio un nombre, el apellido repetido no se muestra. */
 export function displayNameFromAuthUser(user?: AuthUser | null): string {
@@ -55,34 +61,49 @@ export async function rememberGoogleProfileLocally(user?: AuthUser | null): Prom
 }
 
 /**
- * Abre Google con el mismo flujo que BizneAI (el servidor tiene el cliente OAuth) y
- * devuelve la sesión de DameCodigo. Crear la cuenta no completa el KYC.
+ * Google entra por el selector nativo (Play Services) y Firebase (proyecto link4deal-eadc7).
+ * No abre Chrome ni usa un esquema de URI personalizado. El id token de Google se cambia
+ * por uno de Firebase y el servidor lo verifica en POST /api/auth/firebase.
+ * Crear la cuenta no completa el KYC.
  */
 export async function beginGoogleSignIn(): Promise<
   { ok: true; session: GoogleSignInSession } | { ok: false; cancelled?: boolean; error: string }
 > {
-  const redirect = Linking.createURL('google-sign-in');
-  const session = await WebBrowser.openAuthSessionAsync(googleAuthStartUrl(redirect), redirect);
-  if (session.type !== 'success' || !('url' in session) || !session.url) {
-    return { ok: false, cancelled: true, error: '' };
+  if (!isGoogleSignInConfigured()) {
+    return { ok: false, error: 'El inicio con Google no está configurado en la app.' };
+  }
+  ensureGoogleConfigured();
+
+  try {
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+  } catch {
+    return { ok: false, error: 'Google Play Services no está disponible en este dispositivo.' };
   }
 
-  const parsed = Linking.parse(session.url);
-  const errorCode = queryValue(parsed.queryParams?.error);
-  if (errorCode === 'not_configured') {
-    return { ok: false, error: 'El inicio con Google no está configurado en el servidor.' };
+  let googleIdToken = '';
+  try {
+    const result = await GoogleSignin.signIn();
+    if (result.type !== 'success') {
+      return { ok: false, cancelled: true, error: '' };
+    }
+    googleIdToken = result.data.idToken ?? '';
+  } catch (err) {
+    if (isErrorWithCode(err) && err.code === statusCodes.SIGN_IN_CANCELLED) {
+      return { ok: false, cancelled: true, error: '' };
+    }
+    const message = err instanceof Error ? err.message : '';
+    return { ok: false, error: message || 'No se pudo iniciar sesión con Google.' };
   }
-  if (errorCode === 'access_denied') {
-    return { ok: false, cancelled: true, error: '' };
-  }
-  if (errorCode) {
-    return { ok: false, error: 'No se pudo iniciar sesión con Google.' };
+  if (!googleIdToken) return { ok: false, error: 'No se pudo iniciar sesión con Google.' };
+
+  let firebaseToken = '';
+  try {
+    firebaseToken = await firebaseIdTokenFromGoogle(googleIdToken);
+  } catch {
+    return { ok: false, error: 'Firebase no aceptó la cuenta de Google.' };
   }
 
-  const code = queryValue(parsed.queryParams?.code);
-  if (!code) return { ok: false, error: 'No se pudo iniciar sesión con Google.' };
-
-  const exchanged = await authGoogleHandoff(code);
+  const exchanged = await authLoginWithFirebase(firebaseToken);
   if (!exchanged.ok || !exchanged.token) {
     return { ok: false, error: exchanged.error || 'No se pudo iniciar sesión con Google.' };
   }
@@ -93,8 +114,18 @@ export async function beginGoogleSignIn(): Promise<
       token: exchanged.token,
       refreshToken: exchanged.refreshToken,
       user: exchanged.user,
-      created: exchanged.created === true,
+      created: false,
       displayName,
     },
   };
+}
+
+/** Cierra la sesión de Google en el teléfono. No falla si no había ninguna. */
+export async function signOutGoogleOnDevice(): Promise<void> {
+  try {
+    ensureGoogleConfigured();
+    await GoogleSignin.signOut();
+  } catch {
+    // Sin sesión de Google en este dispositivo.
+  }
 }

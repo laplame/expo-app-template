@@ -39,8 +39,10 @@ import { useWalletBalance, USD_TO_MXN, WELCOME_BONUS_LUXAE } from '../context/Wa
 import { TOKEN_SYMBOL } from '../constants/luxToken';
 import { FEATURE_CRYPTO } from '../features';
 import PromotionCard from '../components/PromotionCard';
+import PartialKycForm, { partialKycComplete } from '../components/PartialKycForm';
 import {
   getPromotions,
+  promotionIsCurrent,
   ApiPromotionDoc,
   promotionImageUrl,
   getStoreCoordinatesFromDoc,
@@ -377,6 +379,7 @@ export default function HomeScreen() {
   const [showCoffeeQRModal, setShowCoffeeQRModal] = useState(false);
   const [kycPercent, setKycPercent] = useState(0);
   const [googleSigning, setGoogleSigning] = useState(false);
+  const [showPartialKyc, setShowPartialKyc] = useState(false);
   const [preferredMall, setPreferredMall] = useState<PreferredMall | null>(null);
   const [showUserQRModal, setShowUserQRModal] = useState(false);
   const [homeWalletAddress, setHomeWalletAddress] = useState<string | null>(null);
@@ -389,6 +392,7 @@ export default function HomeScreen() {
       getKycForm().then((data) => {
         const filled = KYC_FIELD_KEYS.filter((k) => (data[k] ?? '').trim().length > 0).length;
         setKycPercent(Math.round((filled / KYC_TOTAL_FIELDS) * 100));
+        setShowPartialKyc(!partialKycComplete(data));
       });
       getPreferredMall().then(setPreferredMall);
       getWalletAddresses().then((list) => {
@@ -418,14 +422,15 @@ export default function HomeScreen() {
     let freshLoaded = false;
     getCachedPromotions().then((cached) => {
       if (!freshLoaded && Array.isArray(cached) && cached.length > 0) {
-        setSpecialProducts(cached as ApiPromotionDoc[]);
+        const live = (cached as ApiPromotionDoc[]).filter((doc) => promotionIsCurrent(doc));
+        setSpecialProducts(live);
       }
     });
     getPromotions({ limit: 24, page: 1, status: 'active' })
       .then((res) => {
         freshLoaded = true;
         if (res.ok) {
-          const docs = res.docs ?? [];
+          const docs = (res.docs ?? []).filter((doc) => promotionIsCurrent(doc));
           setSpecialProducts(docs);
           setCachedPromotions(docs);
         } else {
@@ -1043,6 +1048,17 @@ export default function HomeScreen() {
           contentContainerStyle={{ paddingBottom: 24 + insets.bottom }}
         >
           <VStack space="md" px="$4" pt="$4">
+          {showPartialKyc ? (
+            <PartialKycForm
+              onDone={() => {
+                setShowPartialKyc(false);
+                getKycForm().then((data) => {
+                  const filled = KYC_FIELD_KEYS.filter((k) => (data[k] ?? '').trim().length > 0).length;
+                  setKycPercent(Math.round((filled / KYC_TOTAL_FIELDS) * 100));
+                });
+              }}
+            />
+          ) : null}
           <VStack space="xs">
             <Text fontSize="$3xl" fontWeight="$bold" color={brand}>
               {greeting},

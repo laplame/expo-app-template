@@ -189,14 +189,6 @@ export default function AddressPayReceiveModal({
     [userQrIntent, resolvedAddress, payAmountParsed, paymentLimitLuxae]
   );
 
-  const payNeedsAmount = useMemo(
-    () =>
-      userQrIntent === 'pay' &&
-      resolvedAddress != null &&
-      (!Number.isFinite(payAmountParsed) || payAmountParsed <= 0),
-    [userQrIntent, resolvedAddress, payAmountParsed]
-  );
-
   const [userQRValue, setUserQRValue] = useState('');
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
@@ -224,7 +216,7 @@ export default function AddressPayReceiveModal({
       setIsShowingCachedOfflineIdQr(false);
       return;
     }
-    if (resolvedAddress && (payBlockedByLimit || payNeedsAmount)) {
+    if (resolvedAddress && payBlockedByLimit) {
       setUserQRValue('');
       setIsShowingCachedOfflineIdQr(false);
       return;
@@ -283,7 +275,7 @@ export default function AddressPayReceiveModal({
       cancelled = true;
       clearInterval(intervalId);
     };
-  }, [visible, userQrIntent, resolvedAddress, deviceId, payBlockedByLimit, payNeedsAmount, ownerId, identityKind]);
+  }, [visible, userQrIntent, resolvedAddress, deviceId, payBlockedByLimit, ownerId, identityKind]);
 
   const onQrPayload = useCallback(
     (data: string) => {
@@ -470,10 +462,6 @@ export default function AddressPayReceiveModal({
                     </Button>
                   </VStack>
                 </VStack>
-              ) : userQrIntent === 'pay' && resolvedAddress && payNeedsAmount ? (
-                <Text fontSize="$sm" color="$textLight600" textAlign="center" mb="$3">
-                  {t.payNeedAmount}
-                </Text>
               ) : userQrIntent === 'pay' && qrLoading ? (
                 <Text fontSize="$sm" color="$textLight600" textAlign="center" mb="$3">
                   {t.qrGenerating}

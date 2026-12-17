@@ -44,10 +44,11 @@ function bumpSemver(version, type) {
 function run() {
   const bumpType = process.argv[2] || null; // null = only build + timestamp
 
-  let data = { version: '1.0.0', build: 1, timestamp: new Date().toISOString() };
+  let data = { version: '1.0.0', build: 1, timestamp: new Date().toISOString(), channel: '' };
   if (fs.existsSync(VERSION_JSON)) {
     data = { ...data, ...JSON.parse(fs.readFileSync(VERSION_JSON, 'utf8')) };
   }
+  if (typeof data.channel !== 'string') data.channel = '';
 
   if (bumpType && ['patch', 'minor', 'major'].includes(bumpType)) {
     data.version = bumpSemver(data.version, bumpType);
@@ -61,6 +62,8 @@ function run() {
 export const appVersion = '${data.version}';
 export const appBuild = ${data.build};
 export const appTimestamp = '${data.timestamp}';
+/** '' en la ficha de producción. 'open-testing' marca el build de testing abierto. */
+export const appChannel = '${data.channel}';
 export const versionString = \`\${appVersion} (\${appBuild}) \${appTimestamp}\`;
 `;
 

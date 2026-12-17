@@ -49,6 +49,7 @@ import {
 import { hasBasicRegistration } from '../services/storage';
 import { logPromotionDebug, logPromotionWarn } from '../utils/uploadPromotionLog';
 import { useBrandTheme } from '../theme/useBrandTheme';
+import PromotionShopAgreementModal from '../components/PromotionShopAgreementModal';
 import UploadPromotionDealChoiceModal, {
   type PromotionUploadDealMode,
 } from '../components/UploadPromotionDealChoiceModal';
@@ -113,7 +114,7 @@ export default function UploadPromotionsScreen() {
   const { language, currency, userName } = useSettings();
   const { brand, brandBg, brandBorder } = useBrandTheme();
   const { addLuxaeBalance } = useWalletBalance();
-  const { user } = useAuth();
+  const { user, effectiveRole } = useAuth();
   const [basicRegistrationOk, setBasicRegistrationOk] = useState<boolean | null>(null);
   const isRegistered = !!(userName?.trim()) || basicRegistrationOk === true;
   const [loading, setLoading] = useState(false);
@@ -223,6 +224,19 @@ export default function UploadPromotionsScreen() {
       advancedMode: language === 'es' ? 'Modo Avanzado' : 'Advanced Mode',
       mustSignUp: language === 'es' ? 'Debes darte de alta (KYC) para crear promociones.' : 'You must sign up (KYC) to create promotions.',
       goToSignUp: language === 'es' ? 'Ir a registro (KYC)' : 'Go to sign up (KYC)',
+      dealNoticeTitle: language === 'es' ? '¿Qué es una promoción?' : 'What is a promotion?',
+      dealNoticeBody:
+        language === 'es'
+          ? 'Una promoción es un deal que se obtiene al hablar directamente con el negocio (shop): acuerdan publicarla y, a cambio, el negocio te da un premio por publicar. El descuento, precio o beneficio que publiques debe ser el que acordaste con ellos.'
+          : 'A promotion is a deal obtained by talking directly with the shop: you agree to publish it and, in return, the shop gives you a reward for publishing. The discount, price or benefit you publish must be the one you agreed on with them.',
+      dealNoticeResponsibility:
+        effectiveRole === 'influencer'
+          ? language === 'es'
+            ? 'La veracidad de los datos es responsabilidad de quien activa la promoción; en este caso, tú como influencer.'
+            : 'The accuracy of the information is the responsibility of whoever activates the promotion; in this case, you as the influencer.'
+          : language === 'es'
+            ? 'La veracidad de los datos es responsabilidad de quien activa la promoción.'
+            : 'The accuracy of the information is the responsibility of whoever activates the promotion.',
       fieldTerms: language === 'es' ? 'Términos y condiciones' : 'Terms and conditions',
       fieldOfferType: language === 'es' ? 'Tipo oferta' : 'Offer type',
       fieldCashback: language === 'es' ? 'Valor cashback' : 'Cashback value',
@@ -304,7 +318,7 @@ export default function UploadPromotionsScreen() {
       dealChoiceSinDealBadge:
         language === 'es' ? 'Sin deal · verificación' : 'No deal · verification',
     }),
-    [language]
+    [language, effectiveRole]
   );
 
   const pricePreview = useMemo(() => {
@@ -654,6 +668,18 @@ export default function UploadPromotionsScreen() {
     };
   };
 
+  const [shopAgreementOpen, setShopAgreementOpen] = useState(false);
+
+  /** Valida primero; solo si el formulario está completo pide confirmar el acuerdo con el negocio. */
+  const requestSubmit = () => {
+    setError(null);
+    if (!buildPayload(form)) {
+      logPromotionWarn('UploadPromotionsScreen:buildPayload returned null (validation)');
+      return;
+    }
+    setShopAgreementOpen(true);
+  };
+
   const handleSubmit = async () => {
     setError(null);
     logPromotionDebug('UploadPromotionsScreen:submit start', {
@@ -843,6 +869,17 @@ export default function UploadPromotionsScreen() {
         brand={brand}
         onSelect={handleDealModeSelect}
       />
+      <PromotionShopAgreementModal
+        visible={shopAgreementOpen}
+        language={language}
+        brand={brand}
+        isInfluencer={effectiveRole === 'influencer'}
+        onCancel={() => setShopAgreementOpen(false)}
+        onAccept={() => {
+          setShopAgreementOpen(false);
+          void handleSubmit();
+        }}
+      />
       <ScrollView
         contentContainerStyle={{ padding: 20, paddingBottom: 80, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled"
@@ -867,6 +904,25 @@ export default function UploadPromotionsScreen() {
                 <ButtonText color="$white" fontSize="$sm" textDecorationLine="underline">{t.advancedMode}</ButtonText>
               </Button>
             </HStack>
+          </Box>
+
+          {/* Qué es una promoción y quién responde por los datos */}
+          <Box
+            bg="$backgroundLight50"
+            borderRadius="$lg"
+            borderLeftWidth={4}
+            borderLeftColor={brand}
+            p="$3"
+          >
+            <Text fontSize="$sm" fontWeight="$bold" color="$textLight800">
+              ℹ️ {t.dealNoticeTitle}
+            </Text>
+            <Text fontSize="$sm" color="$textLight700" mt="$1" lineHeight="$md">
+              {t.dealNoticeBody}
+            </Text>
+            <Text fontSize="$sm" color="$textLight800" fontWeight="$semibold" mt="$2" lineHeight="$md">
+              {t.dealNoticeResponsibility}
+            </Text>
           </Box>
 
           {/* Plantillas rápidas */}
@@ -1361,7 +1417,7 @@ export default function UploadPromotionsScreen() {
               </Text>
             </Box>
 
-            <Button size="lg" bg={brand} onPress={handleSubmit} isDisabled={loading}>
+            <Button size="lg" bg={brand} onPress={requestSubmit} isDisabled={loading}>
               <ButtonText>{loading ? (language === 'es' ? 'Enviando...' : 'Sending...') : t.submit}</ButtonText>
             </Button>
 

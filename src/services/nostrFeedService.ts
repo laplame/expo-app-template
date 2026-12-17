@@ -260,6 +260,23 @@ export async function fetchNostrProfileByPubkey(
   }
 }
 
+async function fetchProfilesByPubkeys(
+  pool: SimplePool,
+  relays: string[],
+  pubkeys: string[]
+): Promise<Map<string, Profile>> {
+  const profiles = new Map<string, Profile>();
+  if (!pubkeys.length) return profiles;
+  const profEvents = await pool.querySync(relays, {
+    kinds: [0],
+    authors: pubkeys,
+  });
+  for (const pe of profEvents) {
+    profiles.set(pe.pubkey, parseProfile(pe));
+  }
+  return profiles;
+}
+
 export async function fetchNostrFeed(
   pool: SimplePool,
   relays: string[],
@@ -284,19 +301,15 @@ export async function fetchNostrFeed(
   );
 
   const pubkeys = [...new Set(filteredNotes.map((e) => e.pubkey))];
-  const profiles = new Map<string, Profile>();
-  if (pubkeys.length) {
-    const profEvents = await pool.querySync(relays, {
-      kinds: [0],
-      authors: pubkeys,
-    });
-    for (const pe of profEvents) {
-      profiles.set(pe.pubkey, parseProfile(pe));
-    }
-  }
-
   const ids = filteredNotes.map((n) => n.id);
-  const reactionCounts = await fetchReactionCounts(pool, relays, ids);
+
+  // Perfiles y conteo de reacciones no dependen uno del otro (ambos solo de `notes`), así que se
+  // piden en paralelo — antes iban en serie y cada uno sumaba su propio viaje de ida y vuelta al
+  // relay al tiempo que tardaba en abrirse el feed.
+  const [profiles, reactionCounts] = await Promise.all([
+    fetchProfilesByPubkeys(pool, relays, pubkeys),
+    fetchReactionCounts(pool, relays, ids),
+  ]);
 
   return filteredNotes
     .sort((a, b) => b.created_at - a.created_at)
@@ -318,23 +331,28 @@ export async function fetchReactionCounts(
   if (eventIds.length === 0) return counts;
 
   const chunkSize = 25;
+  const chunks: string[][] = [];
   for (let i = 0; i < eventIds.length; i += chunkSize) {
-    const chunk = eventIds.slice(i, i + chunkSize);
-    try {
-      const reactions = await pool.querySync(relays, {
-        kinds: [7],
-        '#e': chunk,
-        limit: 500,
-      });
-      for (const ev of reactions) {
-        const c = ev.content?.trim() ?? '';
-        if (c !== '' && c !== '+') continue;
-        const eTag = ev.tags.find((t) => t[0] === 'e')?.[1];
-        if (!eTag) continue;
-        counts.set(eTag, (counts.get(eTag) ?? 0) + 1);
-      }
-    } catch {
-      // ignore chunk errors
+    chunks.push(eventIds.slice(i, i + chunkSize));
+  }
+
+  // Los chunks son consultas independientes al relay (distintos sets de "#e"), así que se piden
+  // todos a la vez en vez de uno tras otro — con 45 posts eran 2 viajes de ida y vuelta en serie.
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      pool
+        .querySync(relays, { kinds: [7], '#e': chunk, limit: 500 })
+        .catch(() => [] as Event[])
+    )
+  );
+
+  for (const reactions of results) {
+    for (const ev of reactions) {
+      const c = ev.content?.trim() ?? '';
+      if (c !== '' && c !== '+') continue;
+      const eTag = ev.tags.find((t) => t[0] === 'e')?.[1];
+      if (!eTag) continue;
+      counts.set(eTag, (counts.get(eTag) ?? 0) + 1);
     }
   }
   return counts;
@@ -408,15 +426,13 @@ export async function fetchNostrAuthorWall(
     pubkey,
     ...new Set(resolvedReposts.map((x) => x.original.pubkey)),
   ];
-  const profiles = new Map<string, Profile>();
-  const profEvents = await pool.querySync(relays, { kinds: [0], authors: authorPubkeys });
-  for (const pe of profEvents) {
-    profiles.set(pe.pubkey, parseProfile(pe));
-  }
-
   const ownNoteIds = notes.map((n) => n.id);
   const originalIds = resolvedReposts.map((x) => x.original.id);
-  const reactionCounts = await fetchReactionCounts(pool, relays, [...ownNoteIds, ...originalIds]);
+
+  const [profiles, reactionCounts] = await Promise.all([
+    fetchProfilesByPubkeys(pool, relays, authorPubkeys),
+    fetchReactionCounts(pool, relays, [...ownNoteIds, ...originalIds]),
+  ]);
 
   const ownItems = notes.map((ev) =>
     mapNoteWithProfiles(ev, profiles, { likes: reactionCounts.get(ev.id) ?? 0, reposts: 0 })

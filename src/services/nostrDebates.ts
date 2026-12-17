@@ -56,19 +56,25 @@ export async function countDebateReplies(
   const counts = new Map<string, number>();
   if (!rootIds.length) return counts;
   const chunkSize = 25;
+  const chunks: string[][] = [];
   for (let i = 0; i < rootIds.length; i += chunkSize) {
-    const chunk = rootIds.slice(i, i + chunkSize);
-    try {
-      const replies = await pool.querySync(relays, { kinds: [1], '#e': chunk, limit: 500 });
-      for (const ev of replies) {
-        const refs = ev.tags.filter((t) => t[0] === 'e').map((t) => t[1]);
-        for (const r of refs) {
-          if (!chunk.includes(r)) continue;
-          counts.set(r, (counts.get(r) ?? 0) + 1);
-        }
+    chunks.push(rootIds.slice(i, i + chunkSize));
+  }
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      pool
+        .querySync(relays, { kinds: [1], '#e': chunk, limit: 500 })
+        .then((replies) => ({ chunk, replies }))
+        .catch(() => ({ chunk, replies: [] as Event[] }))
+    )
+  );
+  for (const { chunk, replies } of results) {
+    for (const ev of replies) {
+      const refs = ev.tags.filter((t) => t[0] === 'e').map((t) => t[1]);
+      for (const r of refs) {
+        if (!chunk.includes(r)) continue;
+        counts.set(r, (counts.get(r) ?? 0) + 1);
       }
-    } catch {
-      // Un lote fallido no debe tumbar el conteo de los demás.
     }
   }
   return counts;
@@ -89,8 +95,10 @@ export async function fetchDebateTopics(
   const roots = notes.filter(isRootEvent);
   if (!roots.length) return [];
 
-  const profiles = await loadProfiles(pool, relays, [...new Set(roots.map((e) => e.pubkey))]);
-  const replyCounts = await countDebateReplies(pool, relays, roots.map((r) => r.id));
+  const [profiles, replyCounts] = await Promise.all([
+    loadProfiles(pool, relays, [...new Set(roots.map((e) => e.pubkey))]),
+    countDebateReplies(pool, relays, roots.map((r) => r.id)),
+  ]);
 
   return roots
     .sort((a, b) => b.created_at - a.created_at)
