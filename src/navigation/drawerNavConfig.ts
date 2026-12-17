@@ -46,7 +46,7 @@ export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
     permission: 'home',
     audience: 'influencer',
   },
-  { id: '6', titleEn: 'NYC (Know Your Client)', titleEs: 'NYC (Conoce a tu cliente)', screen: 'NYC', icon: '🆔', permission: 'kyc' },
+  { id: '6', titleEn: 'Sign up', titleEs: 'Darse de alta', screen: 'NYC', icon: '🆔', permission: 'kyc' },
   { id: '7', titleEn: 'Upload promotion', titleEs: 'Subir promoción', screen: 'UploadPromotions', icon: '📤', permission: 'upload_promotions', audience: 'influencer' },
   {
     id: '7cm',
@@ -101,7 +101,9 @@ export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
     titleEs: 'Panel negocio',
     screen: 'BusinessDashboard',
     icon: '🏪',
-    permission: 'upload_promotions',
+    // kyb (no upload_promotions): los influencers también suben promociones, pero el panel
+    // de negocio es solo para negocio/superusuario.
+    permission: 'kyb',
     audience: 'influencer',
   },
   {
@@ -135,8 +137,10 @@ export const DRAWER_NAV_ITEMS: DrawerNavItem[] = [
     titleEs: 'Monetización',
     screen: 'Monetization',
     icon: '💰',
-    permission: 'influencer_monetization',
-    audience: 'influencer',
+    // Visible desde el principio, incluso sin perfil de influencer vinculado:
+    // MonetizationScreen ya resuelve internamente (hasPermission('influencer_dashboard'))
+    // si muestra el panel de influencer o la pantalla de onboarding para vincular el perfil.
+    permission: 'home',
   },
   { id: '8p2p', titleEn: 'Social Layer', titleEs: 'Social Layer', screen: 'NetworkP2P', icon: '📡', permission: 'home' },
   { id: '9', titleEn: 'Settings', titleEs: 'Configuración', screen: 'Settings', icon: '⚙️', permission: 'settings' },
