@@ -79,7 +79,8 @@ import { formatAddressForUi } from '../utils/addressDisplay';
 import AddressPayReceiveModal from '../components/AddressPayReceiveModal';
 import { getStoresNearUser, CDMX_CENTER } from '../data/nearbyStores';
 import { useInfluencerLink } from '../context/InfluencerLinkContext';
-import { requestGlobalGoogleWalletPass } from '../services/googleWalletApi';
+import { addDameCodigoCardToGoogleWallet } from '../services/googleWalletSave';
+import AddToGoogleWalletButton from '../components/AddToGoogleWalletButton';
 
 function getIndexTranslations(language: 'en' | 'es') {
   if (language === 'es') {
@@ -571,14 +572,13 @@ export default function HomeScreen() {
   const handleAddToGoogleWallet = React.useCallback(async () => {
     if (!deviceId) return;
     setAddingToGoogleWallet(true);
-    const res = await requestGlobalGoogleWalletPass({ deviceId, userName: userName ?? undefined });
+    const { outcome } = await addDameCodigoCardToGoogleWallet({ deviceId, userName: userName ?? undefined });
     setAddingToGoogleWallet(false);
-    if (res.ok && res.saveUrl) {
-      Linking.openURL(res.saveUrl).catch(() => {});
-      return;
-    }
+    if (outcome === 'saved' || outcome === 'opened' || outcome === 'canceled') return;
     const message =
-      language === 'es' ? 'No se pudo guardar la tarjeta en este momento.' : 'Could not save the card right now.';
+      outcome === 'not_available'
+        ? (language === 'es' ? 'La tarjeta de Google Wallet no está disponible todavía.' : 'The Google Wallet card is not available yet.')
+        : (language === 'es' ? 'No se pudo guardar la tarjeta en este momento.' : 'Could not save the card right now.');
     Alert.alert(message);
   }, [deviceId, userName, language]);
 
@@ -1770,22 +1770,16 @@ export default function HomeScreen() {
               <Box bg="$white" p="$4" borderRadius="$lg" borderWidth={1} borderColor="$borderLight200">
                 <QRCode value={coffeeQRValue} size={200} color={brand} backgroundColor="white" />
               </Box>
-              {deviceId && (
-                <Button
-                  mt="$4"
-                  size="md"
-                  variant="outline"
-                  borderColor={brand}
-                  isDisabled={addingToGoogleWallet}
-                  onPress={handleAddToGoogleWallet}
-                >
-                  <ButtonText color={brand}>
-                    {addingToGoogleWallet
-                      ? (language === 'es' ? 'Guardando...' : 'Saving...')
-                      : (language === 'es' ? 'Agregar tarjeta DameCodigo a Google Wallet' : 'Add DameCodigo card to Google Wallet')}
-                  </ButtonText>
-                </Button>
-              )}
+              {deviceId ? (
+                <Box mt="$2" width="100%">
+                  <AddToGoogleWalletButton
+                    language={language}
+                    loading={addingToGoogleWallet}
+                    onPress={handleAddToGoogleWallet}
+                    fallbackColor={brand}
+                  />
+                </Box>
+              ) : null}
               <Button mt="$3" size="md" bg={brand} onPress={() => setShowCoffeeQRModal(false)}>
                 <ButtonText>{t.close}</ButtonText>
               </Button>
