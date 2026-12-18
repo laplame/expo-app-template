@@ -33,8 +33,9 @@ import {
   type BizneAiShop,
 } from '../services/bizneAiShopApi';
 import { getOrCreateDeviceId } from '../services/deviceIdentity';
+import { addDameCodigoCardToGoogleWallet } from '../services/googleWalletSave';
+import AddToGoogleWalletButton from '../components/AddToGoogleWalletButton';
 import {
-  requestGlobalGoogleWalletPass,
   fetchGlobalGoogleWalletPassStatus,
   fetchMemberCardQrValue,
   rotateGlobalGoogleWalletPass,
@@ -115,15 +116,15 @@ export default function SettingsScreen() {
   const handleAddWalletCard = useCallback(async () => {
     if (!walletDeviceId) return;
     setAddingWalletCard(true);
-    const res = await requestGlobalGoogleWalletPass({ deviceId: walletDeviceId });
+    const { outcome } = await addDameCodigoCardToGoogleWallet({ deviceId: walletDeviceId });
     setAddingWalletCard(false);
-    if (res.ok && res.saveUrl) {
+    if (outcome === 'saved' || outcome === 'opened') {
       setWalletCardLinked(true);
-      Linking.openURL(res.saveUrl).catch(() => {});
       return;
     }
+    if (outcome === 'canceled') return;
     const message =
-      res.error === 'not_available'
+      outcome === 'not_available'
         ? (language === 'es'
             ? 'La tarjeta de Google Wallet no está disponible todavía.'
             : 'The Google Wallet card is not available yet.')
@@ -942,22 +943,13 @@ export default function SettingsScreen() {
               </Text>
             ) : null}
 
-            <Button
-              size="md"
-              width="100%"
-              variant="outline"
-              borderColor={themeDef.brand}
-              isDisabled={!walletDeviceId || addingWalletCard}
+            <AddToGoogleWalletButton
+              language={language}
+              loading={addingWalletCard}
+              disabled={!walletDeviceId}
               onPress={handleAddWalletCard}
-            >
-              <ButtonText color={themeDef.brand}>
-                {addingWalletCard
-                  ? t.walletCardSaving
-                  : walletCardLinked
-                    ? t.walletCardCtaLinked
-                    : t.walletCardCta}
-              </ButtonText>
-            </Button>
+              fallbackColor={themeDef.brand}
+            />
 
             <Button
               size="sm"

@@ -29,6 +29,8 @@ const GOOGLE_WALLET_API = `${API_BASE_URL}/google-wallet`;
 export interface GoogleWalletPassResult {
   ok: boolean;
   saveUrl?: string;
+  /** JWT firmado por el servidor, para PayClient.savePassesJwt() en Android. */
+  saveJwt?: string;
   error?: string;
   loginRequired?: boolean;
 }
@@ -37,6 +39,13 @@ export interface GoogleWalletPassStatus {
   ok: boolean;
   linked?: boolean;
   error?: string;
+}
+
+/** El link de guardado es https://pay.google.com/gp/v/save/<jwt>: el JWT es el último segmento. */
+export function jwtFromSaveUrl(saveUrl?: string): string | undefined {
+  if (!saveUrl) return undefined;
+  const match = /\/gp\/v\/save\/([A-Za-z0-9_\-.]+)\/?$/.exec(saveUrl.trim());
+  return match?.[1];
 }
 
 async function parseJsonSafe(res: Response): Promise<any> {
@@ -121,7 +130,9 @@ export async function requestGlobalGoogleWalletPass(params: {
       if (res.status === 503) return { ok: false, error: 'not_available' };
       return { ok: false, error: json?.message ?? `HTTP ${res.status}` };
     }
-    return { ok: true, saveUrl: json?.data?.saveUrl };
+    const saveUrl: string | undefined = json?.data?.saveUrl;
+    const saveJwt: string | undefined = json?.data?.saveJwt ?? jwtFromSaveUrl(saveUrl);
+    return { ok: true, saveUrl, saveJwt };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Network error' };
   }
